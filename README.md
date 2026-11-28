@@ -46,6 +46,8 @@ Game clips straight out of the NVIDIA app, OBS or Medal are huge, often recorded
 - Filmstrip timeline with draggable start/end handles, frame-by-frame nudging and **zoom** (mouse wheel, `+` / `-`, zoom menu).
 - **Fast** mode cuts by stream copy (instant, original quality); **Precise** mode re-encodes for frame-accurate starts.
 - **Per-track audio:** mute or adjust *Game & PC* and *Microphone* separately, heard live in the preview.
+- **Cut moments out:** split at the playhead (`S`), click a part and press `Del`; the rest is joined into one clip. Drag split lines to fine-tune, undo/redo with `Ctrl` + `Z` / `Y`.
+- Handles snap to the playhead, so a moment you found is exactly where the cut lands.
 
 ### Resize: stretched res, fixed
 <img src="docs/screenshots/resize.png" alt="Resize" width="820" />
@@ -58,6 +60,7 @@ Game clips straight out of the NVIDIA app, OBS or Medal are huge, often recorded
 
 - Turns landscape gameplay into a **1080×1920** vertical video for TikTok, Instagram Reels and YouTube Shorts.
 - Cuts out HUD elements (minimap, health, ammo, kill feed…) and places them in the vertical frame. Presets for Rust, Wardogs, Battlefield, Warzone, Fortnite, Valorant and CS2, or build your own.
+- **Widescreen mode:** the whole 16:9 picture inside the vertical video over a blurred or black background, with a size slider.
 - Optional overlay of the app's buttons and caption, so nothing important ends up hidden behind them.
 - **Subtitles at the push of a button**: turns what you say into big TikTok-style captions with the spoken word highlighted. Speech recognition ([Whisper](https://github.com/ggerganov/whisper.cpp)) runs on your PC, nothing is uploaded. Pick the language and whether to listen to your mic or all audio, fix any word before exporting, place the captions at the top, middle or bottom. The speech model (190 MB) is downloaded the first time.
 
@@ -67,7 +70,17 @@ Game clips straight out of the NVIDIA app, OBS or Medal are huge, often recorded
 - **MP4, MP4 (H.265), MOV, MKV, WebM, AVI, GIF, MP3, WAV**, as a batch.
 - Repackages without re-encoding when the codecs already fit, e.g. an OBS **MKV → MP4** in a fraction of a second, without any quality loss.
 
+### Merge: one video from many clips
+- Put clips in order and join them. Clips from the same recorder are glued together **losslessly** in seconds; any other mix is re-encoded to one size (first clip, 1920×1080 or 1080×1920) with black bars where needed.
+
+### Voice clean-up
+- **Clean up the microphone:** removes keyboard clicks, fan noise and hum from the mic track (RNNoise, runs locally).
+- **Game quieter while you talk:** the game sound ducks automatically whenever you speak.
+- **Even out the volume:** every export at the same loudness as TikTok and YouTube (−14 LUFS).
+
 ### And also
+- **8 languages:** English, Deutsch, Русский, Українська, Español, Français, Português (Brasil), Türkçe. Follows Windows, or pick one in the settings.
+- The video you picked follows you from page to page.
 - **Separate audio tracks** (NVIDIA app "separate tracks", OBS multi-track) are mixed into one track, so Discord and phones play game *and* voice, or kept separate for editing.
 - **New file or replace original:** keep the original, or let the result take its place (the original goes to the Recycle Bin).
 - Phone videos (portrait `.MOV` from iPhone/Android) are previewed and exported upright.
@@ -87,7 +100,7 @@ No installer, no .NET runtime needed, and FFmpeg is included, so it works offlin
 
 | Keys | Action |
 |---|---|
-| `Ctrl` + `1` … `5` | Switch page (Compress, Cutter, Resize, Shorts, Convert) |
+| `Ctrl` + `1` … `6` | Switch page (Compress, Cutter, Resize, Shorts, Convert, Merge) |
 | `Ctrl` + `O` | Open video(s) |
 | `Space` | Play / pause |
 | `I` / `O` | Set start / end at the playhead |
@@ -95,6 +108,9 @@ No installer, no .NET runtime needed, and FFmpeg is included, so it works offlin
 | `,` / `.` | One frame back / forward (Cutter) |
 | Mouse wheel · `+` / `-` · `0` | Zoom the Cutter timeline · `0` shows the whole video |
 | `Shift` + mouse wheel | Scroll the zoomed timeline |
+| `S` · `Del` | Split at the playhead · cut out / restore the selected part (Cutter) |
+| `Ctrl` + `Z` / `Ctrl` + `Y` | Undo / redo (Cutter, Shorts) |
+| `Alt` + `↑` / `↓` | Move a clip up / down (Merge) |
 
 ## Building from source
 
@@ -125,10 +141,11 @@ A source build looks for `ffmpeg.exe` / `ffprobe.exe` next to the app, in an `ff
 Compress/
 ├── App.xaml(.cs)          startup, global error handler (writes crash.log)
 ├── MainWindow.xaml(.cs)   shell: sidebar, header, settings, drag & drop
-├── Pages/                 Compress, Cutter, Resize, Shorts, Convert
+├── Pages/                 Compress, Cutter, Resize, Shorts, Convert, Merge
 ├── Controls/              video player, timeline helpers, drop zone, dropdowns
 ├── Core/                  FFmpeg engine (job planning & execution), settings,
 │                          Shorts layouts, preview helpers
+├── Lang/                  translations (English text is the key; check with tools/loc-keys.py --check)
 └── Themes/Theme.xaml      colors and control styles
 docs/                      logo and screenshots for this README
 ```
@@ -155,4 +172,4 @@ Built with **C# / WPF on .NET 10** and **[FFmpeg](https://ffmpeg.org)**.
 
 © 2026 sasuke559. All rights reserved. The source code is published for reference; please ask before reusing it.
 
-The release download bundles **FFmpeg** ([BtbN build](https://github.com/BtbN/FFmpeg-Builds)), which is licensed under the **GNU GPL v3**; its license text and source links are included in the `ffmpeg` folder of the download. The app runs FFmpeg as a separate program. Subtitles use [Whisper.net](https://github.com/sandrohanea/whisper.net) and [whisper.cpp](https://github.com/ggerganov/whisper.cpp) (MIT, see `LICENSE-whisper.txt` in the download).
+The release download bundles **FFmpeg** ([BtbN build](https://github.com/BtbN/FFmpeg-Builds)), which is licensed under the **GNU GPL v3**; its license text and source links are included in the `ffmpeg` folder of the download. The app runs FFmpeg as a separate program. Subtitles use [Whisper.net](https://github.com/sandrohanea/whisper.net) and [whisper.cpp](https://github.com/ggerganov/whisper.cpp) (MIT, see `LICENSE-whisper.txt` in the download). The mic clean-up uses FFmpeg's RNNoise filter with a speech model from [rnnoise-models](https://github.com/GregorR/rnnoise-models) by Gregor Richards (not subject to copyright).
