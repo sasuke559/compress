@@ -27,16 +27,16 @@ static class Ui
     {
         var dialog = new OpenFileDialog
         {
-            Title = multiple ? "Select videos" : "Select a video",
-            Filter = "Videos|" + string.Join(";", VideoExtensions.Select(x => "*" + x)) + "|All files|*.*",
+            Title = multiple ? L.T("Select videos") : L.T("Select a video"),
+            Filter = L.T("Videos") + "|" + string.Join(";", VideoExtensions.Select(x => "*" + x)) + "|" + L.T("All files") + "|*.*",
             Multiselect = multiple,
         };
         return dialog.ShowDialog(Window.GetWindow(owner)) == true ? dialog.FileNames : [];
     }
 
-    public static string? PickFolder(DependencyObject owner, string title = "Select a folder with videos")
+    public static string? PickFolder(DependencyObject owner, string? title = null)
     {
-        var dialog = new OpenFolderDialog { Title = title };
+        var dialog = new OpenFolderDialog { Title = title ?? L.T("Select a folder with videos") };
         return dialog.ShowDialog(Window.GetWindow(owner)) == true ? dialog.FolderName : null;
     }
 

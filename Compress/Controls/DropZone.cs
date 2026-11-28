@@ -25,13 +25,13 @@ public sealed class DropZone : Grid
     public string Title
     {
         get => _title.Text;
-        set => _title.Text = value;
+        set => _title.Text = L.T(value);
     }
 
     public string ButtonText
     {
         get => (string)_button.Content;
-        set => _button.Content = value;
+        set => _button.Content = L.T(value);
     }
 
     public DropZone()
@@ -69,13 +69,13 @@ public sealed class DropZone : Grid
         var or = new TextBlock { Text = "or", FontSize = 12.5, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 14) };
         or.SetResourceReference(TextBlock.ForegroundProperty, "Text3");
 
-        _button = new Button { Content = "Select Video", HorizontalAlignment = HorizontalAlignment.Center };
+        _button = new Button { Content = L.T("Select Video"), HorizontalAlignment = HorizontalAlignment.Center };
         _button.SetResourceReference(StyleProperty, "PillAccentButton");
         _button.Click += (s, e) => Pick?.Invoke(this, e);
 
         var formats = new TextBlock
         {
-            Text = "MP4 · MOV · MKV · AVI · WebM · and more", FontSize = 11.5,
+            Text = L.T("MP4 · MOV · MKV · AVI · WebM · and more"), FontSize = 11.5,
             HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 22, 0, 0),
         };
         formats.SetResourceReference(TextBlock.ForegroundProperty, "Text3");

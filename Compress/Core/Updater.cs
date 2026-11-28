@@ -156,8 +156,8 @@ public static class Updater
     /// <summary>Downloads the update, checks it and puts it in place of the running exe. Takes effect on the next start.</summary>
     public static async Task DownloadAndInstallAsync(UpdateInfo update, IProgress<double>? progress, CancellationToken ct = default)
     {
-        if (!CanSelfUpdate) throw new InvalidOperationException("This copy of Compress cannot update itself.");
-        if (update.SignatureUrl is null) throw new InvalidOperationException("This release is not signed.");
+        if (!CanSelfUpdate) throw new InvalidOperationException(L.T("This copy of Compress cannot update itself."));
+        if (update.SignatureUrl is null) throw new InvalidOperationException(L.T("This release is not signed."));
         _installing = true;
         var exe = ExePath!;
         var download = update.IsZip ? Path.Combine(Path.GetTempPath(), $"Compress-{update.Version}.zip") : NewPath;
@@ -180,24 +180,24 @@ public static class Updater
                 }
             }
 
-            if (new FileInfo(download).Length != update.Size) throw new IOException("The download is incomplete.");
+            if (new FileInfo(download).Length != update.Size) throw new IOException(L.T("The download is incomplete."));
             if (update.Sha256 is { } expected)
             {
                 await using var file = File.OpenRead(download);
                 var actual = Convert.ToHexString(await SHA256.HashDataAsync(file, ct));
-                if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase)) throw new IOException("The download is damaged (checksum mismatch).");
+                if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase)) throw new IOException(L.T("The download is damaged (checksum mismatch)."));
             }
 
             if (update.IsZip)
             {
                 using var zip = ZipFile.OpenRead(download);
                 var entry = zip.Entries.FirstOrDefault(e => e.Name.Equals(ExeAsset, StringComparison.OrdinalIgnoreCase))
-                    ?? throw new IOException("The update package has no Compress.exe.");
+                    ?? throw new IOException(L.T("The update package has no Compress.exe."));
                 entry.ExtractToFile(NewPath, overwrite: true);
             }
 
             var signature = Convert.FromBase64String((await Http.GetStringAsync(update.SignatureUrl, ct)).Trim());
-            if (!IsSignedByDeveloper(NewPath, signature)) throw new IOException("The update is not signed by the developer and was not installed.");
+            if (!IsSignedByDeveloper(NewPath, signature)) throw new IOException(L.T("The update is not signed by the developer and was not installed."));
 
             if (File.Exists(OldPath)) File.Delete(OldPath);
             File.Move(exe, OldPath);

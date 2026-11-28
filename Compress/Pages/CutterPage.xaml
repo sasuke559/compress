@@ -51,6 +51,8 @@
                         <Canvas x:Name="Overlay" Margin="16,0">
                             <Rectangle x:Name="DimLeft" Fill="#C80A0A0A" Height="64" Canvas.Top="6" IsHitTestVisible="False" />
                             <Rectangle x:Name="DimRight" Fill="#C80A0A0A" Height="64" Canvas.Top="6" IsHitTestVisible="False" />
+                            <!-- Cut-out parts, split lines and the selected part -->
+                            <Canvas x:Name="PartsLayer" IsHitTestVisible="False" />
                             <Border x:Name="Selection" Height="76" Canvas.Top="0" BorderBrush="{StaticResource Accent}" BorderThickness="0,3,0,3"
                                     IsHitTestVisible="False" />
                             <!-- Where a lossless cut really starts (nearest keyframe) -->
@@ -142,6 +144,28 @@
                                 </Button>
                                 <Button x:Name="ResetButton" Style="{StaticResource ChipButton}" Content="Reset" Click="Reset_Click" Visibility="Collapsed" />
                             </StackPanel>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,6,0,0">
+                                <Button x:Name="UndoButton" Style="{StaticResource ChipButton}" Content="&#xE7A7;" FontFamily="{StaticResource IconFont}"
+                                        ToolTip="Undo (Ctrl+Z)" Click="Undo_Click" IsEnabled="False" Opacity="0.4" />
+                                <Button x:Name="RedoButton" Style="{StaticResource ChipButton}" Content="&#xE7A6;" FontFamily="{StaticResource IconFont}"
+                                        ToolTip="Redo (Ctrl+Y)" Click="Redo_Click" IsEnabled="False" Opacity="0.4" />
+                                <Button Style="{StaticResource ChipButton}" Click="Split_Click"
+                                        ToolTip="Split the video at the playhead (S). Click a part afterwards to select it.">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE8C6;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,6,0" />
+                                        <TextBlock Text="Split" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="DeletePartButton" Style="{StaticResource ChipButton}" Click="DeletePart_Click" IsEnabled="False" Opacity="0.4"
+                                        ToolTip="Cut the selected part out of the video (Del)">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock x:Name="DeletePartIcon" Text="&#xE74D;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,6,0" />
+                                        <TextBlock x:Name="DeletePartText" Text="Delete part" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                            <TextBlock x:Name="PartsHint" FontSize="11.5" Foreground="{StaticResource Text3}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="460"
+                                       Margin="0,6,0,0" Visibility="Hidden" />
                         </StackPanel>
 
                         <StackPanel Grid.Column="2">
@@ -240,7 +264,7 @@
                                 <StackPanel>
                                     <TextBlock Text="SHORTCUTS" Style="{StaticResource Label}" />
                                     <TextBlock Foreground="{StaticResource Text3}" FontSize="12" LineHeight="20" TextWrapping="Wrap"
-                                               Text="Space  play / pause&#10;I / O  set start / end at playhead&#10;← / →  1 second back / forward&#10;, / .  one frame back / forward&#10;Wheel or + / -  zoom the timeline&#10;Shift + wheel  scroll · 0  whole video" />
+                                               Text="Space  play / pause&#10;I / O  set start / end at playhead&#10;← / →  1 second back / forward&#10;, / .  one frame back / forward&#10;Wheel or + / -  zoom the timeline&#10;Shift + wheel  scroll · 0  whole video&#10;S  split at playhead · click a part to select it&#10;Del  delete / restore the selected part&#10;Drag a split line  move it · double-click  remove it&#10;Ctrl+Z / Ctrl+Y  undo / redo&#10;Alt while dragging a handle  no snapping" />
                                 </StackPanel>
                             </Border>
                         </StackPanel>

@@ -42,6 +42,8 @@
                                  Tag="&#xE8EA;" Content="Shorts" Checked="Nav_Checked" ToolTip="Gameplay to 9:16 for TikTok, Reels and Shorts, HUD included (Ctrl+4)" />
                     <RadioButton x:Name="NavConverter" Style="{StaticResource NavButton}" GroupName="Nav"
                                  Tag="&#xE8AB;" Content="Convert" Checked="Nav_Checked" ToolTip="Convert videos to MP4, MOV, MKV, WebM, AVI, GIF, MP3 or WAV (Ctrl+5)" />
+                    <RadioButton x:Name="NavMerge" Style="{StaticResource NavButton}" GroupName="Nav"
+                                 Tag="&#xE71B;" Content="Merge" Checked="Nav_Checked" ToolTip="Join several clips into one video (Ctrl+6)" />
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -97,6 +99,12 @@
                             <StackPanel Margin="20,0">
                                 <TextBlock Text="Settings" Style="{StaticResource Heading}" FontSize="18" Margin="0,0,0,18" />
 
+                                <TextBlock Text="LANGUAGE" Style="{StaticResource Label}" />
+                                <WrapPanel x:Name="LanguagePanel" Margin="0,0,-8,6" />
+                                <Button x:Name="LanguageRestartButton" Style="{StaticResource ChipButton}" HorizontalAlignment="Left" Margin="0,0,0,18"
+                                        Visibility="Collapsed" Click="LanguageRestart_Click" />
+                                <Border x:Name="LanguageSpacer" Height="12" />
+
                                 <TextBlock Text="SAVE TO" Style="{StaticResource Label}" />
                                 <RadioButton x:Name="OutputSameRadio" Style="{StaticResource PlainRadio}" GroupName="Output" Content="Same folder as the original" Checked="OutputMode_Changed" />
                                 <RadioButton x:Name="OutputCustomRadio" Style="{StaticResource PlainRadio}" GroupName="Output" Content="Custom folder" Checked="OutputMode_Changed" />
@@ -122,6 +130,35 @@
                                     </StackPanel>
                                     <CheckBox x:Name="MixAudioSwitch" Style="{StaticResource Switch}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,2,0,0"
                                               Click="MixAudioSwitch_Click" />
+                                </Grid>
+
+                                <TextBlock Text="VOICE" Style="{StaticResource Label}" />
+                                <Grid Margin="0,0,0,12">
+                                    <StackPanel Margin="0,0,56,0">
+                                        <TextBlock Text="Clean up the microphone" FontSize="13.5" FontWeight="SemiBold" />
+                                        <TextBlock Text="Removes keyboard clicks, fan noise and hum from your mic. Needs clips with a separate mic track (NVIDIA app, OBS)."
+                                                   FontSize="12" Foreground="{StaticResource Text3}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                    <CheckBox x:Name="CleanMicSwitch" Style="{StaticResource Switch}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,2,0,0"
+                                              Click="VoiceSwitch_Click" />
+                                </Grid>
+                                <Grid Margin="0,0,0,12">
+                                    <StackPanel Margin="0,0,56,0">
+                                        <TextBlock Text="Game quieter while you talk" FontSize="13.5" FontWeight="SemiBold" />
+                                        <TextBlock Text="Turns the game sound down whenever you speak, so your voice is always clear. Needs a separate mic track."
+                                                   FontSize="12" Foreground="{StaticResource Text3}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                    <CheckBox x:Name="DuckGameSwitch" Style="{StaticResource Switch}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,2,0,0"
+                                              Click="VoiceSwitch_Click" />
+                                </Grid>
+                                <Grid Margin="0,0,0,18">
+                                    <StackPanel Margin="0,0,56,0">
+                                        <TextBlock Text="Even out the volume" FontSize="13.5" FontWeight="SemiBold" />
+                                        <TextBlock Text="Brings every export to the same loudness as TikTok and YouTube (−14 LUFS), so nothing is too quiet or too loud."
+                                                   FontSize="12" Foreground="{StaticResource Text3}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                    <CheckBox x:Name="EvenLoudnessSwitch" Style="{StaticResource Switch}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,2,0,0"
+                                              Click="VoiceSwitch_Click" />
                                 </Grid>
 
                                 <TextBlock Text="UPDATES" Style="{StaticResource Label}" />
@@ -206,6 +243,7 @@
                 <pages:ResizePage x:Name="ResizeView" Visibility="Collapsed" />
                 <pages:ShortsPage x:Name="ShortsView" Visibility="Collapsed" />
                 <pages:ConverterPage x:Name="ConverterView" Visibility="Collapsed" />
+                <pages:MergePage x:Name="MergeView" Visibility="Collapsed" />
             </Grid>
         </Grid>
 

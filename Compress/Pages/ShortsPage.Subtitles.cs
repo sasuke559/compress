@@ -40,7 +40,7 @@ public partial class ShortsPage
             {
                 Style = (Style)FindResource("MenuOption"),
                 Tag = language.Code == _state.Settings.SubtitleLanguage ? "current" : null,
-                Content = new TextBlock { Text = language.Name },
+                Content = new TextBlock { Text = L.T(language.Name) },
             };
             option.Click += (_, _) =>
             {
@@ -55,7 +55,7 @@ public partial class ShortsPage
     }
 
     void UpdateLanguageButton() =>
-        SubLanguageText.Text = (SubtitleLanguage.All.FirstOrDefault(l => l.Code == _state.Settings.SubtitleLanguage) ?? SubtitleLanguage.All[0]).Name;
+        SubLanguageText.Text = (SubtitleLanguage.All.FirstOrDefault(l => l.Code == _state.Settings.SubtitleLanguage) ?? SubtitleLanguage.All[0]).Name is var n ? L.T(n) : "";
 
     /// <summary>A new video: forget the old captions.</summary>
     void ResetSubtitles(VideoInfo video)
@@ -65,7 +65,7 @@ public partial class ShortsPage
         SubVoicePanel.Visibility = video.AudioTracks > 1 ? Visibility.Visible : Visibility.Collapsed;
         SubGenerateButton.IsEnabled = video.HasAudio;
         SubErrorText.Visibility = Visibility.Collapsed;
-        if (!video.HasAudio) ShowSubError("This video has no sound.");
+        if (!video.HasAudio) ShowSubError(L.T("This video has no sound."));
         ShowSubPanel(SubIdlePanel);
         UpdateCaptionPreview();
     }
@@ -99,20 +99,20 @@ public partial class ShortsPage
         {
             if (!Subtitles.ModelReady)
             {
-                SubStatusText.Text = "Downloading speech model…";
+                SubStatusText.Text = L.T("Downloading speech model…");
                 await Subtitles.DownloadModelAsync(new Progress<double>(p =>
                 {
                     SubProgress.Value = p;
-                    SubStatusText.Text = $"Downloading speech model {p:P0}";
+                    SubStatusText.Text = L.F("Downloading speech model {0:P0}", p);
                 }), cts.Token);
             }
 
-            SubStatusText.Text = "Listening…";
+            SubStatusText.Text = L.T("Listening…");
             SubProgress.Value = 0;
             var progress = new Progress<double>(p =>
             {
                 SubProgress.Value = p;
-                SubStatusText.Text = $"Listening… {p:P0}";
+                SubStatusText.Text = L.F("Listening… {0:P0}", p);
             });
             var language = _state.Settings.SubtitleLanguage;
             var (lines, used) = await Task.Run(() => Subtitles.TranscribeAsync(tools, video, start, end, track, language, progress, cts.Token));
@@ -122,8 +122,8 @@ public partial class ShortsPage
             {
                 ShowSubPanel(SubIdlePanel);
                 ShowSubError(track is null
-                    ? "No speech found in this part of the clip."
-                    : "No speech found on the microphone. Try \"All audio\".");
+                    ? L.T("No speech found in this part of the clip.")
+                    : L.T("No speech found on the microphone. Try \"All audio\"."));
                 return;
             }
             _subLines = lines;
@@ -141,7 +141,7 @@ public partial class ShortsPage
         {
             if (video != _video) return;
             ShowSubPanel(SubIdlePanel);
-            ShowSubError("Could not make subtitles: " + ex.Message);
+            ShowSubError(L.T("Could not make subtitles:") + " " + ex.Message);
         }
         finally
         {
@@ -180,8 +180,8 @@ public partial class ShortsPage
         if (_subLines is null) return;
         var language = SubtitleLanguage.All.FirstOrDefault(l => l.Code == _subLanguageUsed)?.Name ?? _subLanguageUsed;
         SubSummaryText.Text = SubBurnSwitch.IsChecked == true
-            ? $"{_subLines.Count} lines · {language}"
-            : "Off: the short is exported without captions.";
+            ? L.F("{0} lines · {1}", _subLines.Count, language)
+            : L.T("Off: the short is exported without captions.");
     }
 
     /// <summary>One editable row per caption line; the time jumps the player there.</summary>
@@ -196,7 +196,7 @@ public partial class ShortsPage
             {
                 Text = Format.Clock(TimeSpan.FromSeconds(line.Start)),
                 FontSize = 11.5, Foreground = (Brush)FindResource("Text3"), VerticalAlignment = VerticalAlignment.Center,
-                MinWidth = 42, Margin = new Thickness(0, 0, 8, 0), Cursor = Cursors.Hand, ToolTip = "Jump here",
+                MinWidth = 42, Margin = new Thickness(0, 0, 8, 0), Cursor = Cursors.Hand, ToolTip = L.T("Jump here"),
             };
             var box = new TextBox
             {

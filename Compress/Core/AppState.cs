@@ -10,6 +10,11 @@ public sealed class AppState
 
     public event EventHandler? EngineChanged;
 
+    /// <summary>The video the user picked last, on any page. Other pages open it when they are shown, so it only has to be chosen once.</summary>
+    public string? CurrentVideo { get; private set; }
+
+    public void SetCurrentVideo(string? path) => CurrentVideo = path;
+
     public void NotifyEngineChanged() => EngineChanged?.Invoke(this, EventArgs.Empty);
 }
 
@@ -23,6 +28,8 @@ public interface IToolPage
     /// <summary>Pages that work on one video take the first file; queue pages take all of them.</summary>
     Task LoadVideosAsync(IReadOnlyList<string> paths) => LoadVideoAsync(paths[0]);
     bool HandleKey(System.Windows.Input.KeyEventArgs e);
+    /// <summary>Called when the page is shown: open the video picked on another page unless the page is busy or already has it.</summary>
+    void OfferVideo(string path);
     void OnHidden();
     void Shutdown();
 }

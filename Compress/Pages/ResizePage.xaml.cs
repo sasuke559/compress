@@ -78,9 +78,16 @@ public partial class ResizePage : UserControl, IToolPage
         if (files.Length > 0) _ = AddFilesAsync(files);
     }
 
+    /// <summary>An empty queue takes the video picked on another page.</summary>
+    public void OfferVideo(string path)
+    {
+        if (!IsBusy && _items.Count == 0) _ = AddFilesAsync([path]);
+    }
+
     async Task AddFilesAsync(IReadOnlyList<string> paths)
     {
         if (_state.Tools is null) return;
+        if (paths.Count == 1 && Ui.IsVideo(paths[0])) _state.SetCurrentVideo(paths[0]);
         var added = new List<QueueItem>();
         foreach (var path in paths.Where(Ui.IsVideo))
         {
@@ -107,7 +114,7 @@ public partial class ResizePage : UserControl, IToolPage
             catch (Exception ex)
             {
                 item.Status = QueueStatus.Failed;
-                item.StatusText = "Can't read file";
+                item.StatusText = L.T("Can't read file");
                 item.Message = ex.Message;
             }
         }));
@@ -212,15 +219,15 @@ public partial class ResizePage : UserControl, IToolPage
 
         // Show which queued videos will be skipped.
         foreach (var item in _items.Where(i => i.Status == QueueStatus.Ready && i.Info is not null))
-            item.StatusText = size is { } s && skip && AlreadyTargetSize(item.Info!, s) ? $"Already {s.Width}×{s.Height}" : "Ready";
+            item.StatusText = size is { } s && skip && AlreadyTargetSize(item.Info!, s) ? L.F("Already {0}×{1}", s.Width, s.Height) : L.T("Ready");
 
         int todo = _items.Count(i => i.Status == QueueStatus.Ready);
-        SummaryCount.Text = todo == _items.Count ? $"{todo}" : $"{todo} of {_items.Count}";
+        SummaryCount.Text = todo == _items.Count ? $"{todo}" : L.F("{0} of {1}", todo, _items.Count);
         SummaryOutput.Text = size is { } t ? $"{t.Width}×{t.Height} · {Mode}" : "—";
-        ResizeButtonText.Text = todo == 1 ? "Resize 1 video" : $"Resize {todo} videos";
+        ResizeButtonText.Text = L.Plural(todo, "Resize 1 video", "Resize {0} videos");
 
         SettingsNote.Visibility = size is null ? Visibility.Visible : Visibility.Collapsed;
-        SettingsNote.Text = "Enter a width and height between 16 and 8192.";
+        SettingsNote.Text = L.T("Enter a width and height between 16 and 8192.");
         ResizeButton.IsEnabled = size is not null && todo > 0 && !IsBusy;
         ClearFinishedButton.Visibility = _items.Any(i => i.Status is QueueStatus.Done or QueueStatus.Skipped or QueueStatus.Failed)
             ? Visibility.Visible : Visibility.Collapsed;
@@ -262,8 +269,8 @@ public partial class ResizePage : UserControl, IToolPage
             _ => Stretch.Uniform,
         };
         PreviewBadge.Text = before || size is null
-            ? $"Original · {info.DisplayWidth} × {info.DisplayHeight}"
-            : $"Preview · {size.Value.Width} × {size.Value.Height} · {Mode}";
+            ? L.F("Original · {0} × {1}", info.DisplayWidth, info.DisplayHeight)
+            : L.F("Preview · {0} × {1} · {2}", size.Value.Width, size.Value.Height, Mode);
 
         var fit = Ui.Fit(PreviewHost.ActualWidth, PreviewHost.ActualHeight, aspect);
         if (fit.IsEmpty) return;
@@ -306,12 +313,12 @@ public partial class ResizePage : UserControl, IToolPage
             var item = todo[i];
             if (!_items.Contains(item)) continue; // removed from the queue while waiting
             var info = item.Info!;
-            ProgressPanel.Title = todo.Count == 1 ? "Resizing" : $"Resizing {i + 1} of {todo.Count}";
+            ProgressPanel.Title = todo.Count == 1 ? L.T("Resizing") : L.F("Resizing {0} of {1}", i + 1, todo.Count);
 
             if (skipSame && AlreadyTargetSize(info, size))
             {
                 item.Status = QueueStatus.Skipped;
-                item.StatusText = $"Skipped · already {size.Width}×{size.Height}";
+                item.StatusText = L.F("Skipped · already {0}×{1}", size.Width, size.Height);
                 continue;
             }
 
@@ -350,7 +357,7 @@ public partial class ResizePage : UserControl, IToolPage
                 item.OutputPath = await FinishOutputAsync(item, plan.OutputPath, replace);
                 item.Status = QueueStatus.Done;
                 Usage.Export("resize");
-                item.StatusText = $"Done · {Format.Size(new FileInfo(item.OutputPath).Length)}";
+                item.StatusText = L.F("Done · {0}", Format.Size(new FileInfo(item.OutputPath).Length));
                 _lastOutput = item.OutputPath;
             }
             catch (OperationCanceledException)
@@ -361,7 +368,7 @@ public partial class ResizePage : UserControl, IToolPage
             }
             catch (Exception ex)
             {
-                MarkFailed(item, ex.Message + (plan.IsHardware ? "\n\nTip: turn off GPU acceleration on the Compress page and try again." : ""));
+                MarkFailed(item, ex.Message + (plan.IsHardware ? "\n\n" + L.T("Tip: turn off GPU acceleration on the Compress page and try again.") : ""));
             }
         }
 
@@ -399,7 +406,7 @@ public partial class ResizePage : UserControl, IToolPage
     static void MarkFailed(QueueItem item, string message)
     {
         item.Status = QueueStatus.Failed;
-        item.StatusText = "Failed";
+        item.StatusText = L.T("Failed");
         item.Message = message;
     }
 
@@ -409,10 +416,10 @@ public partial class ResizePage : UserControl, IToolPage
         int skipped = processed.Count(i => i.Status == QueueStatus.Skipped);
         int failed = processed.Count(i => i.Status == QueueStatus.Failed);
 
-        DoneTitle.Text = failed == 0 ? "All done" : done > 0 ? "Finished with errors" : "Resize failed";
-        var parts = new List<string> { done == 1 ? "1 video resized" : $"{done} videos resized" };
-        if (skipped > 0) parts.Add($"{skipped} skipped");
-        if (failed > 0) parts.Add($"{failed} failed (hover over it in the queue for details)");
+        DoneTitle.Text = failed == 0 ? L.T("All done") : done > 0 ? L.T("Finished with errors") : L.T("Resize failed");
+        var parts = new List<string> { L.Plural(done, "1 video resized", "{0} videos resized") };
+        if (skipped > 0) parts.Add(L.F("{0} skipped", skipped));
+        if (failed > 0) parts.Add(L.F("{0} failed (hover over it in the queue for details)", failed));
         DoneText.Text = string.Join(" · ", parts) + ".";
         ShowPanel(DonePanel);
     }

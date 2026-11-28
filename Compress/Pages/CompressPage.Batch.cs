@@ -62,9 +62,11 @@ public partial class CompressPage
         var videos = ScanFolder(folder);
         if (videos.Count == 0)
         {
-            string text = $"No videos found in \"{Path.GetFileName(folder.TrimEnd('\\')) ?? folder}\""
-                + (_state.Settings.CompressSubfolders ? "." : ". Turn on \"Include subfolders\" to look deeper.");
-            if (IsBatch) ShowError("Nothing to compress", text);
+            string shown = Path.GetFileName(folder.TrimEnd('\\')) ?? folder;
+            string text = _state.Settings.CompressSubfolders
+                ? L.F("No videos found in \"{0}\".", shown)
+                : L.F("No videos found in \"{0}\". Turn on \"Include subfolders\" to look deeper.", shown);
+            if (IsBatch) ShowError(L.T("Nothing to compress"), text);
             else
             {
                 EmptyError.Text = text;
@@ -107,7 +109,7 @@ public partial class CompressPage
         BatchArea.Visibility = Visibility.Visible;
         SubfoldersRow.Visibility = folder is null ? Visibility.Collapsed : Visibility.Visible;
         SubfoldersSwitch.IsChecked = _state.Settings.CompressSubfolders;
-        BatchTitle.Text = folder is null ? "Selected videos" : Path.GetFileName(folder.TrimEnd('\\')) is { Length: > 0 } name ? name : folder;
+        BatchTitle.Text = folder is null ? L.T("Selected videos") : Path.GetFileName(folder.TrimEnd('\\')) is { Length: > 0 } name ? name : folder;
         ApplyBatchTexts(true);
         ShowPanel(SettingsPanel);
         await AddBatchFilesAsync(videos);
@@ -134,16 +136,16 @@ public partial class CompressPage
     /// <summary>Texts that differ between one video and a folder.</summary>
     void ApplyBatchTexts(bool batch)
     {
-        EstimateLabel.Text = batch ? "Estimated total" : "Estimated size";
-        EstimateSubLabel.Text = batch ? "Before" : "Output";
-        ChooseAnotherButton.Content = !batch ? "Choose another video" : _batchFolder is not null ? "Choose another folder" : "Add more videos";
-        AnotherButton.Content = !batch ? "Compress another video" : "Compress another folder";
+        EstimateLabel.Text = batch ? L.T("Estimated total") : L.T("Estimated size");
+        EstimateSubLabel.Text = batch ? L.T("Before") : L.T("Output");
+        ChooseAnotherButton.Content = !batch ? L.T("Choose another video") : _batchFolder is not null ? L.T("Choose another folder") : L.T("Add more videos");
+        AnotherButton.Content = !batch ? L.T("Compress another video") : L.T("Compress another folder");
         SaveMode.NewFileHint = batch && _batchFolder is not null
-            ? $"The originals stay as they are; the smaller copies go to \"{Path.GetFileName(BatchOutputRoot(_batchFolder))}\"."
+            ? L.F("The originals stay as they are; the smaller copies go to \"{0}\".", Path.GetFileName(BatchOutputRoot(_batchFolder)))
             : batch
-                ? "The originals stay as they are; the smaller copies are saved next to them."
-                : "The original stays as it is; the smaller copy is saved next to it.";
-        if (!batch) CompressButtonText.Text = "Compress";
+                ? L.T("The originals stay as they are; the smaller copies are saved next to them.")
+                : L.T("The original stays as it is; the smaller copy is saved next to it.");
+        if (!batch) CompressButtonText.Text = L.T("Compress");
     }
 
     // =====================================================================
@@ -175,7 +177,7 @@ public partial class CompressPage
             catch (Exception ex)
             {
                 item.Status = QueueStatus.Failed;
-                item.StatusText = "Can't read file";
+                item.StatusText = L.T("Can't read file");
                 item.Message = ex.Message;
             }
             finally
@@ -251,9 +253,9 @@ public partial class CompressPage
         BatchMeta.Text = string.Join("  ·  ", new[]
         {
             _batchFolder,
-            _batch.Count == 1 ? "1 video" : $"{_batch.Count} videos",
+            L.Plural(_batch.Count, "1 video", "{0} videos"),
             total > 0 ? Format.Size(total) : null,
-            reading > 0 ? $"reading {reading}…" : null,
+            reading > 0 ? L.F("reading {0}…", reading) : null,
         }.Where(s => s is not null));
         BatchClearButton.Visibility = _batch.Any(i => i.Status is QueueStatus.Done or QueueStatus.Skipped or QueueStatus.Failed)
             ? Visibility.Visible : Visibility.Collapsed;
@@ -266,7 +268,7 @@ public partial class CompressPage
     /// <summary>Why a video is left out with the current settings, or null when it gets compressed.</summary>
     static string? SkipReason(VideoInfo info, CompressOptions options) =>
         options.Mode == QualityMode.TargetSize && options.TargetMb > 0 && info.SizeBytes <= options.TargetMb * 1024 * 1024
-            ? $"Already under {options.TargetMb.ToString("0.##", CultureInfo.InvariantCulture)} MB"
+            ? L.F("Already under {0} MB", options.TargetMb.ToString("0.##", CultureInfo.InvariantCulture))
             : null;
 
     void UpdateBatchEstimate()
@@ -296,7 +298,7 @@ public partial class CompressPage
             }
             catch (InvalidOperationException ex)
             {
-                item.StatusText = "Can't compress";
+                item.StatusText = L.T("Can't compress");
                 item.Message = ex.Message;
                 problem ??= ex.Message;
             }
@@ -305,15 +307,15 @@ public partial class CompressPage
         double ratio = 1 - (double)after / Math.Max(1, before);
         EstimateText.Text = todo > 0 ? $"≈ {Format.Size(after)}" + (ratio > 0.01 ? $"  (−{ratio * 100:0}%)" : "") : "—";
         EstimateSub.Text = todo > 0 ? Format.Size(before) : "—";
-        CompressButtonText.Text = todo == 1 ? "Compress 1 video" : $"Compress {todo} videos";
+        CompressButtonText.Text = L.Plural(todo, "Compress 1 video", "Compress {0} videos");
         CompressButton.IsEnabled = todo > 0;
 
         int reading = _batch.Count(i => i.Status == QueueStatus.Reading);
-        int skipped = _batch.Count(i => i.Status == QueueStatus.Ready && i.StatusText.StartsWith("Already", StringComparison.Ordinal));
+        int skipped = _batch.Count(i => i.Status == QueueStatus.Ready && SkipReason(i.Info!, options) is not null);
         PlanNote.Foreground = (System.Windows.Media.Brush)FindResource(problem is not null ? "Warning" : "Text2");
-        PlanNote.Text = reading > 0 ? $"Reading {reading} more video{(reading == 1 ? "" : "s")}…"
-            : problem is not null ? $"Some videos can't be compressed with these settings (hover over them): {problem}"
-            : skipped > 0 ? $"{skipped} video{(skipped == 1 ? " is" : "s are")} already small enough and will be skipped."
+        PlanNote.Text = reading > 0 ? L.Plural(reading, "Reading {0} more video…", "Reading {0} more videos…")
+            : problem is not null ? L.F("Some videos can't be compressed with these settings (hover over them): {0}", problem)
+            : skipped > 0 ? L.Plural(skipped, "{0} video is already small enough and will be skipped.", "{0} videos are already small enough and will be skipped.")
             : "";
         PlanNote.Visibility = PlanNote.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -329,7 +331,7 @@ public partial class CompressPage
     {
         folder = folder.TrimEnd('\\');
         string name = Path.GetFileName(folder);
-        if (string.IsNullOrEmpty(name)) name = "Drive " + folder.TrimEnd(':');
+        if (string.IsNullOrEmpty(name)) name = L.F("Drive {0}", folder.TrimEnd(':'));
         var custom = _state.Settings.OutputFolder;
         if (!string.IsNullOrWhiteSpace(custom) && Directory.Exists(custom)) return Path.Combine(custom, name + " (compressed)");
         return Directory.GetParent(folder) is { } parent
@@ -378,12 +380,12 @@ public partial class CompressPage
             var item = todo[n];
             if (!_batch.Contains(item)) continue; // removed while waiting
             var info = item.Info!;
-            ProgressPanel.Title = todo.Count == 1 ? "Compressing" : $"Compressing {n + 1} of {todo.Count}";
+            ProgressPanel.Title = todo.Count == 1 ? L.T("Compressing") : L.F("Compressing {0} of {1}", n + 1, todo.Count);
 
             if (SkipReason(info, options) is { } reason)
             {
                 item.Status = QueueStatus.Skipped;
-                item.StatusText = $"Skipped · {char.ToLowerInvariant(reason[0])}{reason[1..]}";
+                item.StatusText = L.F("Skipped · {0}{1}", char.ToLowerInvariant(reason[0]), reason[1..]);
                 continue;
             }
 
@@ -407,7 +409,7 @@ public partial class CompressPage
                     File.Delete(plan.OutputPath);
                     plan = VideoEngine.CreatePlan(info, retry, _state.Encoders, plan.OutputPath,
                         Path.Combine(Path.GetTempPath(), "compress-" + Guid.NewGuid().ToString("N")));
-                    await RunBatchPlanAsync(item, plan, "Size limit · ");
+                    await RunBatchPlanAsync(item, plan, L.T("Size limit") + " · ");
                 }
 
                 long size = new FileInfo(plan.OutputPath).Length;
@@ -416,7 +418,7 @@ public partial class CompressPage
                     // Never keep (or swap in) a bigger file: this one is already as small as it gets.
                     File.Delete(plan.OutputPath);
                     item.Status = QueueStatus.Skipped;
-                    item.StatusText = "Skipped · already optimal";
+                    item.StatusText = L.T("Skipped · already optimal");
                     continue;
                 }
 
@@ -451,8 +453,8 @@ public partial class CompressPage
             {
                 anyHardwareFailure |= plan?.IsHardware == true;
                 item.Status = QueueStatus.Failed;
-                item.StatusText = "Failed";
-                item.Message = ex.Message + (plan?.IsHardware == true ? "\n\nTip: turn off GPU acceleration under Advanced settings and try again." : "");
+                item.StatusText = L.T("Failed");
+                item.Message = ex.Message + (plan?.IsHardware == true ? "\n\n" + L.T("Tip: turn off GPU acceleration under Advanced settings and try again.") : "");
             }
         }
 
@@ -494,15 +496,15 @@ public partial class CompressPage
         int skipped = processed.Count(i => i.Status == QueueStatus.Skipped);
         int failed = processed.Count(i => i.Status == QueueStatus.Failed);
 
-        DoneTitle.Text = failed == 0 ? (_batchFolder is not null ? "Folder compressed" : "All done")
-            : done > 0 ? "Finished with errors" : "Compression failed";
-        var parts = new List<string> { done == 1 ? "1 video compressed" : $"{done} videos compressed" };
-        if (skipped > 0) parts.Add($"{skipped} skipped");
-        if (failed > 0) parts.Add($"{failed} failed (hover over it in the queue)");
+        DoneTitle.Text = failed == 0 ? (_batchFolder is not null ? L.T("Folder compressed") : L.T("All done"))
+            : done > 0 ? L.T("Finished with errors") : L.T("Compression failed");
+        var parts = new List<string> { L.Plural(done, "1 video compressed", "{0} videos compressed") };
+        if (skipped > 0) parts.Add(L.F("{0} skipped", skipped));
+        if (failed > 0) parts.Add(L.F("{0} failed (hover over it in the queue)", failed));
         string where = done == 0 ? ""
-            : replaced ? " The originals are in the Recycle Bin."
-            : _batchFolder is not null ? $" Saved to \"{Path.GetFileName(BatchOutputRoot(_batchFolder))}\"."
-            : " Saved next to the originals.";
+            : replaced ? " " + L.T("The originals are in the Recycle Bin.")
+            : _batchFolder is not null ? " " + L.F("Saved to \"{0}\".", Path.GetFileName(BatchOutputRoot(_batchFolder)))
+            : " " + L.T("Saved next to the originals.");
         DoneFileText.Text = string.Join(" · ", parts) + "." + where;
 
         double ratio = 1 - (double)after / Math.Max(1, before);
@@ -510,9 +512,9 @@ public partial class CompressPage
         AfterText.Text = done > 0 ? Format.Size(after) : "—";
         ReductionText.Text = done > 0 ? $"−{ratio * 100:0}%" : "0%";
         ReductionText.Foreground = (System.Windows.Media.Brush)FindResource("Accent");
-        ReductionLabel.Text = done > 0 ? $"smaller · {Format.Size(before - after)} saved" : "smaller";
-        DoneDetails.Text = $"took {Format.Time(elapsed)}";
-        DoneWarning.Text = hardwareFailure ? "Tip: turn off GPU acceleration under Advanced settings and try the failed videos again." : "";
+        ReductionLabel.Text = done > 0 ? L.F("smaller · {0} saved", Format.Size(before - after)) : L.T("smaller");
+        DoneDetails.Text = L.F("took {0}", Format.Time(elapsed));
+        DoneWarning.Text = hardwareFailure ? L.T("Tip: turn off GPU acceleration under Advanced settings and try the failed videos again.") : "";
         DoneWarning.Visibility = hardwareFailure ? Visibility.Visible : Visibility.Collapsed;
 
         CopyFileButton.Visibility = Visibility.Collapsed;

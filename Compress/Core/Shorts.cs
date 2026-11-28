@@ -49,7 +49,23 @@ public sealed class ShortsLayout
 
     public List<HudElement> Elements { get; set; } = [];
 
+    /// <summary>Whether the HUD elements are placed at all. Off for a plain widescreen short, where the whole picture (HUD included) is visible.</summary>
+    public bool HudEnabled { get; set; } = true;
+
+    /// <summary>16:9 framing only: 1 = the whole picture across the width; larger = taller frame that trims the sides.</summary>
+    public double WideSize { get; set; } = 1;
+
+    public const double MaxWideSize = 1.6;
+
     public bool FillsFrame => Framing == ShortsFraming.Full;
+
+    public bool ShowsElement(HudElement e) => HudEnabled && e.Visible;
+
+    /// <summary>Size of the gameplay frame on the vertical video, including the widescreen size.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Size CurrentFrameSize => Framing == ShortsFraming.Wide
+        ? new Size(Width, Math.Round(608 * Math.Clamp(WideSize, 1, MaxWideSize) / 2) * 2)
+        : FrameSize(Framing);
 
     public ShortsLayout Clone()
     {
@@ -70,7 +86,7 @@ public sealed class ShortsLayout
     {
         get
         {
-            var s = FrameSize(Framing);
+            var s = CurrentFrameSize;
             return s.Width / s.Height;
         }
     }
@@ -78,7 +94,7 @@ public sealed class ShortsLayout
     /// <summary>Where the gameplay sits on the vertical video, in output pixels.</summary>
     public Rect FrameRect()
     {
-        var s = FrameSize(Framing);
+        var s = CurrentFrameSize;
         double y = Math.Clamp(FrameY * Height - s.Height / 2, 0, Height - s.Height);
         return new Rect(0, Math.Round(y), s.Width, s.Height);
     }
@@ -126,6 +142,11 @@ public sealed class ShortsLayout
     /// </summary>
     public void AutoArrange(double sw, double sh, AppUi ui)
     {
+        if (!HudEnabled)
+        {
+            FrameY = 0.5; // plain widescreen: centered, nothing to make room for
+            return;
+        }
         var top = Elements.Where(e => e.SrcY + e.SrcH / 2 < 0.5).ToList();
         var bottom = Elements.Except(top).ToList();
         double topSafe = ui.SafeTop * Height, bottomSafe = ui.SafeBottom * Height;
@@ -133,7 +154,7 @@ public sealed class ShortsLayout
         // Make room where the HUD goes: gameplay moves up when all HUD sits below it, and down when all of it sits above.
         if (!FillsFrame)
         {
-            double frameH = FrameSize(Framing).Height;
+            double frameH = CurrentFrameSize.Height;
             double frameTop = (top.Count == 0) == (bottom.Count == 0)
                 ? (Height - frameH) / 2
                 : top.Count == 0

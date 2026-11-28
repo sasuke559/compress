@@ -102,7 +102,7 @@ public static class Subtitles
                 if (total > 0) progress?.Report((double)done / total);
             }
         }
-        if (total > 0 && new FileInfo(part).Length != total) throw new IOException("The speech model download is incomplete.");
+        if (total > 0 && new FileInfo(part).Length != total) throw new IOException(L.T("The speech model download is incomplete."));
         File.Move(part, ModelPath, overwrite: true);
     }
 
@@ -114,7 +114,7 @@ public static class Subtitles
     public static async Task<(List<SubLine> Lines, string Language)> TranscribeAsync(FfmpegTools tools, VideoInfo v, double start, double end,
         int? track, string language, IProgress<double>? progress, CancellationToken ct)
     {
-        if (!v.HasAudio) throw new InvalidOperationException("This video has no sound to make subtitles from.");
+        if (!v.HasAudio) throw new InvalidOperationException(L.T("This video has no sound to make subtitles from."));
         var wav = Path.Combine(Path.GetTempPath(), $"compress-voice-{Guid.NewGuid():N}.wav");
         try
         {
@@ -299,7 +299,7 @@ public static class Subtitles
             try { p.Kill(); } catch { /* exited */ }
             throw;
         }
-        if (p.ExitCode != 0) throw new InvalidOperationException("Could not read the sound: " + (await errors).Trim());
+        if (p.ExitCode != 0) throw new InvalidOperationException(L.T("Could not read the sound: ") + (await errors).Trim());
     }
 
     /// <summary>Whisper writes sounds as [Music], (laughs), ♪ … – not speech.</summary>
@@ -434,7 +434,7 @@ public static class Subtitles
                 double a = Math.Max(from, clipStart) - clipStart, b = Math.Min(to, clipEnd) - clipStart;
                 if (b <= a) continue;
 
-                var text = new StringBuilder($"{{\\pos({ShortsLayout.Width / 2},{y})");
+                var text = new StringBuilder($"{{\\pos({ShortsLayout.Width / 2},{y})"); // noloc
                 if (w == 0) text.Append("\\fscx112\\fscy112\\t(0,90,\\fscx100\\fscy100)"); // small pop when a line appears
                 text.Append('}');
                 for (int k = 0; k < line.Words.Count; k++)

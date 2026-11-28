@@ -16,6 +16,8 @@
 
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
+    <EmbeddedResource Include="Lang\*.json" LogicalName="lang/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets\voice.rnnn" LogicalName="voice.rnnn" />
     <EmbeddedResource Include="$(PkgWhisper_net_Runtime)\build\win-x64\*.dll" LogicalName="whisper/%(Filename)%(Extension)" Visible="false" />
   </ItemGroup>
 

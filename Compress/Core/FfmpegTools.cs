@@ -78,12 +78,12 @@ public sealed record FfmpegTools(string Ffmpeg, string Ffprobe)
                     foreach (var exe in new[] { "ffmpeg.exe", "ffprobe.exe" })
                     {
                         var entry = archive.Entries.FirstOrDefault(e => e.FullName.EndsWith("bin/" + exe, StringComparison.OrdinalIgnoreCase))
-                            ?? throw new InvalidDataException($"{exe} not found in the downloaded archive.");
+                            ?? throw new InvalidDataException(L.F("{0} not found in the downloaded archive.", exe));
                         entry.ExtractToFile(System.IO.Path.Combine(ToolsDir, exe), overwrite: true);
                     }
                 }
                 progress.Report(1);
-                return Locate(ToolsDir) ?? throw new InvalidDataException("FFmpeg could not be installed.");
+                return Locate(ToolsDir) ?? throw new InvalidDataException(L.T("FFmpeg could not be installed."));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -94,7 +94,7 @@ public sealed record FfmpegTools(string Ffmpeg, string Ffprobe)
                 try { File.Delete(zipPath); } catch { /* best effort */ }
             }
         }
-        throw new InvalidOperationException("FFmpeg download failed: " + last?.Message, last);
+        throw new InvalidOperationException(L.T("FFmpeg download failed: ") + last?.Message, last);
     }
 
     public async Task<string> GetVersionAsync()

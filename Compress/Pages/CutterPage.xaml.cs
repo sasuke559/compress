@@ -7,6 +7,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Compress.Controls;
 using Compress.Core;
+using Rectangle = System.Windows.Shapes.Rectangle;
 
 namespace Compress.Pages;
 
@@ -23,6 +24,16 @@ public partial class CutterPage : UserControl, IToolPage
     CancellationTokenSource? _jobCts;
     TimeSpan _start, _end;
     int _filmstripGeneration;
+
+    // Cutting moments out: split points divide the video into parts; removed ranges are left out of the export.
+    readonly List<TimeSpan> _splits = [];
+    /// <summary>Per part (between split points): cut out or not. Always one more entry than <see cref="_splits"/>.</summary>
+    readonly List<bool> _partRemoved = [false];
+    /// <summary>Index of the selected part, or null.</summary>
+    int? _selectedPart;
+    /// <summary>Trim handles snap to the playhead and split points within this many pixels (Alt turns it off).</summary>
+    const double SnapPixels = 10;
+    static readonly TimeSpan MinPart = TimeSpan.FromSeconds(0.05);
 
     // Zoom: the timeline shows [_viewStart, _viewStart + _viewLength] seconds of the video.
     double _viewStart, _viewLength;
@@ -86,12 +97,27 @@ public partial class CutterPage : UserControl, IToolPage
 
     public bool HandleKey(KeyEventArgs e)
     {
-        if (EditorView.Visibility != Visibility.Visible || Keyboard.Modifiers != ModifierKeys.None || _video is null) return false;
+        if (EditorView.Visibility != Visibility.Visible || _video is null) return false;
+        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.Z or Key.Y)
+        {
+            if (e.Key == Key.Z) Undo();
+            else Redo();
+            return true;
+        }
+        if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.Z)
+        {
+            Redo();
+            return true;
+        }
+        if (Keyboard.Modifiers != ModifierKeys.None) return false;
         switch (e.Key)
         {
             case Key.Space: Player.TogglePlay(); return true;
-            case Key.I: SetStart(Player.Position, seek: false); return true;
-            case Key.O: SetEnd(Player.Position, seek: false); return true;
+            case Key.I: Edit(() => SetStart(Player.Position, seek: false)); return true;
+            case Key.O: Edit(() => SetEnd(Player.Position, seek: false)); return true;
+            case Key.S: SplitAtPlayhead(); return true;
+            case Key.Delete or Key.Back when _selectedPart is not null: ToggleSelectedPart(); return true;
+            case Key.Escape when _selectedPart is not null: SelectPart(null); return true;
             case Key.Left or Key.Right when Keyboard.FocusedElement is not RadioButton:
                 Player.SeekBy(e.Key == Key.Left ? -1 : 1);
                 return true;
@@ -114,6 +140,13 @@ public partial class CutterPage : UserControl, IToolPage
         if (Ui.PickVideo(this) is { } file) _ = LoadVideoAsync(file);
     }
 
+    /// <summary>Opens the video picked on another page, unless this page is working or already shows it.</summary>
+    public void OfferVideo(string path)
+    {
+        if (IsBusy || _loadingVideo || (_video is not null && string.Equals(_video.Path, path, StringComparison.OrdinalIgnoreCase))) return;
+        _ = LoadVideoAsync(path);
+    }
+
     public async Task LoadVideoAsync(string path)
     {
         if (IsBusy || _loadingVideo || _state.Tools is null) return;
@@ -125,16 +158,22 @@ public partial class CutterPage : UserControl, IToolPage
         {
             var info = await VideoEngine.ProbeAsync(_state.Tools, path);
             _video = info;
+            _state.SetCurrentVideo(path);
             _resultPath = null;
             _start = TimeSpan.Zero;
             _end = info.Duration;
+            _splits.Clear();
+            _partRemoved.Clear();
+            _partRemoved.Add(false);
+            _selectedPart = null;
+            ClearHistory();
             _keyframeStart = null;
             _keyframeFor = TimeSpan.MinValue;
             _viewStart = 0;
             _viewLength = info.Duration.TotalSeconds;
 
             FileTitle.Text = $"{Path.GetFileName(path)}  ·  {Format.Size(info.SizeBytes)}";
-            FileMeta.Text = $"{info.DisplayWidth} × {info.DisplayHeight}  ·  {Format.Fps(info.Fps)} fps  ·  {Format.Codec(info.VideoCodec)}  ·  {Format.Clock(info.Duration)}";
+            FileMeta.Text = L.F("{0} × {1}  ·  {2} fps  ·  {3}  ·  {4}", info.DisplayWidth, info.DisplayHeight, Format.Fps(info.Fps), Format.Codec(info.VideoCodec), Format.Clock(info.Duration));
             RemoveAudioSwitch.IsEnabled = info.HasAudio;
             BuildTrackRows(info);
 
@@ -154,7 +193,7 @@ public partial class CutterPage : UserControl, IToolPage
         }
         catch (Exception ex)
         {
-            if (EditorView.Visibility == Visibility.Visible) ShowError("Could not open video", ex.Message);
+            if (EditorView.Visibility == Visibility.Visible) ShowError(L.T("Could not open video"), ex.Message);
             else
             {
                 EmptyError.Text = ex.Message;
@@ -341,6 +380,7 @@ public partial class CutterPage : UserControl, IToolPage
         if (KeyframeMarker.Visibility == Visibility.Visible && _keyframeStart is { } kf)
             Canvas.SetLeft(KeyframeMarker, ToX(kf) - 1);
         foreach (var (key, img) in _thumbs) PositionThumb(img, key);
+        DrawParts();
         UpdatePlayhead();
         UpdateZoomNav();
     }
@@ -424,7 +464,7 @@ public partial class CutterPage : UserControl, IToolPage
                         new TextBlock { Text = $"{level}×", MinWidth = 44 },
                         new TextBlock
                         {
-                            Text = level == 1 ? "whole video" : Format.Clock(TimeSpan.FromSeconds(Duration / level)),
+                            Text = level == 1 ? L.T("whole video") : Format.Clock(TimeSpan.FromSeconds(Duration / level)),
                             Foreground = (Brush)FindResource("Text3"), FontWeight = FontWeights.Normal, Margin = new Thickness(10, 0, 0, 0),
                             HorizontalAlignment = HorizontalAlignment.Right,
                         },
@@ -526,6 +566,14 @@ public partial class CutterPage : UserControl, IToolPage
 
     void ShowKeyframeNote()
     {
+        if (FastRadio.IsChecked == true && KeptParts().Count > 1)
+        {
+            KeyframeNote.Text = L.T("Fast mode starts every kept part at the keyframe before it, so a moment of a removed part can stay. Choose Precise for exact cuts.");
+            KeyframeNote.Foreground = (Brush)FindResource("Text2");
+            KeyframeNote.Visibility = Visibility.Visible;
+            KeyframeMarker.Visibility = Visibility.Collapsed;
+            return;
+        }
         bool relevant = FastRadio.IsChecked == true && _start > TimeSpan.Zero && KeyframeKnown;
         var early = relevant ? _start - _keyframeStart!.Value : TimeSpan.Zero;
         if (!relevant)
@@ -538,14 +586,14 @@ public partial class CutterPage : UserControl, IToolPage
         KeyframeNote.Visibility = Visibility.Visible;
         if (early.TotalSeconds < 0.05)
         {
-            KeyframeNote.Text = "Your start is on a keyframe, so the lossless cut is exact.";
+            KeyframeNote.Text = L.T("Your start is on a keyframe, so the lossless cut is exact.");
             KeyframeNote.Foreground = (Brush)FindResource("Accent");
             KeyframeMarker.Visibility = Visibility.Collapsed;
         }
         else
         {
-            KeyframeNote.Text = $"Starts at {Format.Clock(_keyframeStart!.Value)}, {early.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s before your start " +
-                                "(nearest keyframe, orange line). Choose Precise for an exact start.";
+            KeyframeNote.Text = L.F("Starts at {0}, {1} s before your start (nearest keyframe, orange line). Choose Precise for an exact start.",
+                Format.Clock(_keyframeStart!.Value), early.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture));
             KeyframeNote.Foreground = (Brush)FindResource(early.TotalSeconds > 0.5 ? "Warning" : "Text2");
             KeyframeMarker.Visibility = Visibility.Visible;
             Canvas.SetLeft(KeyframeMarker, ToX(_keyframeStart.Value) - 1);
@@ -568,6 +616,12 @@ public partial class CutterPage : UserControl, IToolPage
             double s = Player.Position.TotalSeconds;
             if (s > _viewStart + ViewLength) SetView(s - ViewLength * 0.1, ViewLength);
             else if (s < _viewStart) SetView(s - ViewLength * 0.9, ViewLength);
+        }
+        // Playback jumps over the parts that were cut out, like the exported video.
+        if (Player.IsPlaying && RemovedRangeAt(Player.Position) is { } gap)
+        {
+            if (gap.End >= _end) Player.Pause();
+            else Player.Position = gap.End;
         }
         UpdatePlayhead();
     }
@@ -593,17 +647,18 @@ public partial class CutterPage : UserControl, IToolPage
         SelectionChanged();
     }
 
-    bool IsFullLength => _video is null || (_start <= TimeSpan.Zero && _end >= _video.Duration);
+    bool IsFullLength => _video is null || (_start <= TimeSpan.Zero && _end >= _video.Duration && _splits.Count == 0);
 
     void SelectionChanged()
     {
         if (_video is null) return;
         StartBox.Text = Format.Clock(_start);
         EndBox.Text = Format.Clock(_end);
-        var length = _end - _start;
+        var length = KeptLength;
         LengthText.Text = $"{length.TotalSeconds.ToString("0.00", CultureInfo.InvariantCulture)} s";
         SummaryLength.Text = Format.Clock(length);
         ResetButton.Visibility = IsFullLength ? Visibility.Collapsed : Visibility.Visible;
+        UpdatePartsUi();
         Player.SetRange(_start, _end >= _video.Duration ? null : _end, highlight: !IsFullLength);
         UpdateTimelineVisuals();
         ShowKeyframeNote();
@@ -612,15 +667,28 @@ public partial class CutterPage : UserControl, IToolPage
         UpdateEstimate();
     }
 
-    void SetStart_Click(object sender, RoutedEventArgs e) => SetStart(Player.Position, seek: false);
+    void SetStart_Click(object sender, RoutedEventArgs e) => Edit(() => SetStart(Player.Position, seek: false));
 
-    void SetEnd_Click(object sender, RoutedEventArgs e) => SetEnd(Player.Position, seek: false);
+    void SetEnd_Click(object sender, RoutedEventArgs e) => Edit(() => SetEnd(Player.Position, seek: false));
+
+    /// <summary>Runs a change of the selection as one undo step (nothing is recorded when it changed nothing).</summary>
+    void Edit(Action change)
+    {
+        var before = Snapshot();
+        change();
+        PushUndo(before);
+    }
 
     void Reset_Click(object sender, RoutedEventArgs e)
     {
         if (_video is null) return;
+        Checkpoint();
         _start = TimeSpan.Zero;
         _end = _video.Duration;
+        _splits.Clear();
+        _partRemoved.Clear();
+        _partRemoved.Add(false);
+        _selectedPart = null;
         SelectionChanged();
     }
 
@@ -635,8 +703,8 @@ public partial class CutterPage : UserControl, IToolPage
         if (_video is null) return;
         var parts = ((string)((Button)sender).Tag).Split(':');
         var frame = TimeSpan.FromSeconds(int.Parse(parts[1], CultureInfo.InvariantCulture) / (_video.Fps > 0 ? _video.Fps : 30));
-        if (parts[0] == "start") SetStart(_start + frame, seek: true);
-        else SetEnd(_end + frame, seek: true);
+        if (parts[0] == "start") Edit(() => SetStart(_start + frame, seek: true));
+        else Edit(() => SetEnd(_end + frame, seek: true));
     }
 
     void TimeBox_KeyDown(object sender, KeyEventArgs e)
@@ -657,31 +725,87 @@ public partial class CutterPage : UserControl, IToolPage
             SelectionChanged(); // restore the previous value
             return;
         }
-        if (box == StartBox) SetStart(t, seek: true);
-        else SetEnd(t, seek: true);
+        if (box == StartBox) Edit(() => SetStart(t, seek: true));
+        else Edit(() => SetEnd(t, seek: true));
     }
 
     // ---------------------------------------------------------------- timeline mouse
 
+    /// <summary>A split line can be grabbed within this many pixels.</summary>
+    const double SplitGrabPixels = 6;
+
+    /// <summary>Index of the split line near <paramref name="x"/>, or -1.</summary>
+    int SplitNear(double x)
+    {
+        int best = -1;
+        double bestDistance = SplitGrabPixels;
+        for (int i = 0; i < _splits.Count; i++)
+        {
+            double d = Math.Abs(ToX(_splits[i]) - x);
+            if (d <= bestDistance)
+            {
+                bestDistance = d;
+                best = i;
+            }
+        }
+        return best;
+    }
+
     void Timeline_MouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (_video is null) return;
+        if (_video is null || IsBusy) return;
+        double x = e.GetPosition(FilmHost).X;
+        int split = SplitNear(x);
+        if (split >= 0 && e.ClickCount == 2)
+        {
+            RemoveSplit(split); // double-click a split line: join the two parts again
+            return;
+        }
+        if (split >= 0)
+        {
+            // Grab the split line and move it.
+            _draggingSplit = split;
+            _dragBefore = Snapshot();
+            Timeline.CaptureMouse();
+            Player.Pause();
+            return;
+        }
+
         _scrubbing = true;
         Timeline.CaptureMouse();
         Player.Pause();
-        Player.Position = ToTime(e.GetPosition(FilmHost).X);
+        var t = ToTime(x);
+        Player.Position = t;
+        // With split points, a click also selects the part under the mouse (Del removes or restores it).
+        SelectPart(_splits.Count > 0 ? PartIndexAt(t) : null);
     }
 
     void Timeline_MouseMove(object sender, MouseEventArgs e)
     {
-        if (!_scrubbing) return;
-        var t = ToTime(e.GetPosition(FilmHost).X);
+        if (_video is null) return;
+        double x = e.GetPosition(FilmHost).X;
+        if (_draggingSplit >= 0)
+        {
+            MoveSplit(_draggingSplit, x);
+            return;
+        }
+        if (!_scrubbing)
+        {
+            Timeline.Cursor = SplitNear(x) >= 0 ? Cursors.SizeWE : Cursors.Hand;
+            return;
+        }
+        var t = ToTime(x);
         Player.Position = t;
         ScrollIntoView(t);
     }
 
     void Timeline_MouseUp(object sender, MouseButtonEventArgs e)
     {
+        if (_draggingSplit >= 0)
+        {
+            _draggingSplit = -1;
+            PushUndo(_dragBefore);
+        }
         _scrubbing = false;
         Timeline.ReleaseMouseCapture();
     }
@@ -689,21 +813,354 @@ public partial class CutterPage : UserControl, IToolPage
     void Handle_DragStarted(object sender, DragStartedEventArgs e)
     {
         _draggingHandle = true;
+        _dragBefore = Snapshot();
         Player.Pause();
     }
 
     void Handle_DragDelta(object sender, DragDeltaEventArgs e)
     {
-        var t = ToTime(Mouse.GetPosition(FilmHost).X);
-        if (sender == StartHandle) SetStart(t, seek: true);
-        else SetEnd(t, seek: true);
+        // The playhead stays where it is, so a handle can be dragged onto a moment found before; it snaps there.
+        double x = Mouse.GetPosition(FilmHost).X;
+        var t = ToTime(x);
+        if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)) t = Snap(t, x);
+        if (sender == StartHandle) SetStart(t, seek: false);
+        else SetEnd(t, seek: false);
         ScrollIntoView(sender == StartHandle ? _start : _end);
+    }
+
+    /// <summary>The playhead or a split point when one is within <see cref="SnapPixels"/> of <paramref name="x"/>, else <paramref name="t"/>.</summary>
+    TimeSpan Snap(TimeSpan t, double x, int ignoreSplit = -1)
+    {
+        TimeSpan? best = null;
+        double bestDistance = SnapPixels;
+        var targets = _splits.Where((_, i) => i != ignoreSplit).Append(Player.Position);
+        if (ignoreSplit >= 0) targets = targets.Append(_start).Append(_end);
+        foreach (var target in targets)
+        {
+            double d = Math.Abs(ToX(target) - x);
+            if (d <= bestDistance)
+            {
+                bestDistance = d;
+                best = target;
+            }
+        }
+        return best ?? t;
     }
 
     void Handle_DragCompleted(object sender, DragCompletedEventArgs e)
     {
         _draggingHandle = false;
+        PushUndo(_dragBefore);
         UpdateEstimate();
+    }
+
+    // =====================================================================
+    // Parts: split the clip and cut moments out of it
+    // =====================================================================
+
+    /// <summary>The parts between split points, over the whole video (one entry in <see cref="_partRemoved"/> each).</summary>
+    List<(TimeSpan Start, TimeSpan End)> Parts()
+    {
+        var parts = new List<(TimeSpan, TimeSpan)>();
+        if (_video is null) return parts;
+        var from = TimeSpan.Zero;
+        foreach (var split in _splits)
+        {
+            parts.Add((from, split));
+            from = split;
+        }
+        parts.Add((from, _video.Duration));
+        return parts;
+    }
+
+    int PartIndexAt(TimeSpan t)
+    {
+        int i = 0;
+        while (i < _splits.Count && t >= _splits[i]) i++;
+        return i;
+    }
+
+    bool IsRemoved(int part) => part >= 0 && part < _partRemoved.Count && _partRemoved[part];
+
+    /// <summary>The cut-out stretch (neighbouring removed parts joined) that contains <paramref name="t"/>.</summary>
+    (TimeSpan Start, TimeSpan End)? RemovedRangeAt(TimeSpan t)
+    {
+        var parts = Parts();
+        int i = PartIndexAt(t);
+        if (!IsRemoved(i)) return null;
+        int first = i, last = i;
+        while (first > 0 && IsRemoved(first - 1)) first--;
+        while (last < parts.Count - 1 && IsRemoved(last + 1)) last++;
+        return (parts[first].Start, parts[last].End);
+    }
+
+    /// <summary>What gets exported: the selection between the handles without the removed parts.</summary>
+    List<(TimeSpan Start, TimeSpan End)> KeptParts()
+    {
+        var kept = new List<(TimeSpan Start, TimeSpan End)>();
+        var parts = Parts();
+        for (int i = 0; i < parts.Count; i++)
+        {
+            if (IsRemoved(i)) continue;
+            var a = parts[i].Start < _start ? _start : parts[i].Start;
+            var b = parts[i].End > _end ? _end : parts[i].End;
+            if (b - a < MinPart) continue;
+            // Neighbouring kept parts are one piece.
+            if (kept.Count > 0 && kept[^1].End == a) kept[^1] = (kept[^1].Start, b);
+            else kept.Add((a, b));
+        }
+        return kept;
+    }
+
+    TimeSpan KeptLength => KeptParts().Aggregate(TimeSpan.Zero, (sum, p) => sum + (p.End - p.Start));
+
+    void Split_Click(object sender, RoutedEventArgs e) => SplitAtPlayhead();
+
+    void DeletePart_Click(object sender, RoutedEventArgs e) => ToggleSelectedPart();
+
+    void SplitAtPlayhead()
+    {
+        if (_video is null || IsBusy) return;
+        var t = Player.Position;
+        // No splits at the very ends or right next to an existing one.
+        if (t < MinPart || t > _video.Duration - MinPart || _splits.Any(s => (s - t).Duration() < MinPart)) return;
+        Checkpoint();
+        int part = PartIndexAt(t);
+        _splits.Insert(part, t);
+        _partRemoved.Insert(part + 1, _partRemoved[part]); // both halves keep the state of the part
+        SelectPart(null);
+        SelectionChanged();
+    }
+
+    /// <summary>Moves split line <paramref name="index"/> to the mouse, between its neighbours.</summary>
+    void MoveSplit(int index, double x)
+    {
+        var t = ToTime(x);
+        if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)) t = Snap(t, x, ignoreSplit: index);
+        var min = (index > 0 ? _splits[index - 1] : TimeSpan.Zero) + MinPart;
+        var max = (index < _splits.Count - 1 ? _splits[index + 1] : _video!.Duration) - MinPart;
+        _splits[index] = t < min ? min : t > max ? max : t;
+        ScrollIntoView(_splits[index]);
+        SelectionChanged();
+    }
+
+    /// <summary>Joins the two parts at split <paramref name="index"/>; the joined part stays only cut out when both were.</summary>
+    void RemoveSplit(int index)
+    {
+        Checkpoint();
+        _partRemoved[index] = _partRemoved[index] && _partRemoved[index + 1];
+        _partRemoved.RemoveAt(index + 1);
+        _splits.RemoveAt(index);
+        SelectPart(null);
+        SelectionChanged();
+    }
+
+    void SelectPart(int? part)
+    {
+        _selectedPart = part;
+        UpdatePartsUi();
+        DrawParts();
+    }
+
+    /// <summary>Cuts the selected part out, or brings it back when it already is.</summary>
+    void ToggleSelectedPart()
+    {
+        if (_video is null || IsBusy || _selectedPart is not { } part || part >= _partRemoved.Count) return;
+        bool remove = !_partRemoved[part];
+        if (remove)
+        {
+            _partRemoved[part] = true;
+            bool nothingLeft = KeptParts().Count == 0;
+            _partRemoved[part] = false;
+            if (nothingLeft)
+            {
+                PartsHint.Text = L.T("At least one part has to stay.");
+                PartsHint.Visibility = Visibility.Visible;
+                return;
+            }
+        }
+        Checkpoint();
+        _partRemoved[part] = remove;
+        // Playing on from a removed spot is pointless; move to the next kept moment.
+        if (RemovedRangeAt(Player.Position) is { } gap && gap.End < _video.Duration) Player.Position = gap.End;
+        SelectionChanged();
+    }
+
+    // ---------------------------------------------------------------- undo / redo
+
+    /// <summary>Everything the user edits on the timeline.</summary>
+    sealed record TimelineState(TimeSpan Start, TimeSpan End, TimeSpan[] Splits, bool[] Removed);
+
+    readonly Stack<TimelineState> _undo = new(), _redo = new();
+    TimelineState? _dragBefore;
+    int _draggingSplit = -1;
+
+    TimelineState Snapshot() => new(_start, _end, [.. _splits], [.. _partRemoved]);
+
+    /// <summary>Records the timeline before a change, so Ctrl+Z can bring it back.</summary>
+    void Checkpoint()
+    {
+        if (_video is null) return;
+        _undo.Push(Snapshot());
+        _redo.Clear();
+        UpdateUndoButtons();
+    }
+
+    /// <summary>After a drag: records the state from before it, if the drag changed anything.</summary>
+    void PushUndo(TimelineState? before)
+    {
+        if (before is null || _video is null) return;
+        var now = Snapshot();
+        bool changed = before.Start != now.Start || before.End != now.End
+            || !before.Splits.SequenceEqual(now.Splits) || !before.Removed.SequenceEqual(now.Removed);
+        if (!changed) return;
+        _undo.Push(before);
+        _redo.Clear();
+        UpdateUndoButtons();
+    }
+
+    void Restore(TimelineState state)
+    {
+        _start = state.Start;
+        _end = state.End;
+        _splits.Clear();
+        _splits.AddRange(state.Splits);
+        _partRemoved.Clear();
+        _partRemoved.AddRange(state.Removed);
+        if (_selectedPart >= _partRemoved.Count) _selectedPart = null;
+        SelectionChanged();
+    }
+
+    void Undo()
+    {
+        if (_undo.Count == 0 || _video is null || IsBusy) return;
+        _redo.Push(Snapshot());
+        Restore(_undo.Pop());
+        UpdateUndoButtons();
+    }
+
+    void Redo()
+    {
+        if (_redo.Count == 0 || _video is null || IsBusy) return;
+        _undo.Push(Snapshot());
+        Restore(_redo.Pop());
+        UpdateUndoButtons();
+    }
+
+    void ClearHistory()
+    {
+        _undo.Clear();
+        _redo.Clear();
+        UpdateUndoButtons();
+    }
+
+    void UpdateUndoButtons()
+    {
+        UndoButton.IsEnabled = _undo.Count > 0;
+        RedoButton.IsEnabled = _redo.Count > 0;
+        UndoButton.Opacity = UndoButton.IsEnabled ? 1 : 0.4;
+        RedoButton.Opacity = RedoButton.IsEnabled ? 1 : 0.4;
+    }
+
+    void Undo_Click(object sender, RoutedEventArgs e) => Undo();
+
+    void Redo_Click(object sender, RoutedEventArgs e) => Redo();
+
+    void UpdatePartsUi()
+    {
+        bool selected = _selectedPart is { } part && part < _partRemoved.Count;
+        bool removed = selected && IsRemoved(_selectedPart!.Value);
+        DeletePartButton.IsEnabled = selected;
+        DeletePartButton.Opacity = selected ? 1 : 0.4;
+        DeletePartIcon.Text = removed ? "\uE7A7" : "\uE74D";
+        DeletePartText.Text = removed ? L.T("Restore part") : L.T("Delete part");
+        DeletePartButton.ToolTip = removed ? L.T("Bring the selected part back (Del)") : L.T("Cut the selected part out of the video (Del)");
+
+        int cutOut = _partRemoved.Count(r => r);
+        PartsHint.Text = _splits.Count == 0 ? ""
+            : cutOut == 0 ? L.T("Click a part and press Del to cut it out. Drag a line to move it.")
+            : L.Plural(cutOut, "{0} part cut out. Playback skips it.", "{0} parts cut out. Playback skips them.");
+        // Hidden, not collapsed: the timeline should not jump when the hint appears.
+        PartsHint.Visibility = PartsHint.Text.Length > 0 ? Visibility.Visible : Visibility.Hidden;
+    }
+
+    static readonly Brush RemovedFill = CreateRemovedFill();
+
+    /// <summary>Dark red with diagonal stripes, for parts that are cut out.</summary>
+    static Brush CreateRemovedFill()
+    {
+        var stripes = new DrawingBrush
+        {
+            TileMode = TileMode.Tile,
+            Viewport = new Rect(0, 0, 10, 10),
+            ViewportUnits = BrushMappingMode.Absolute,
+            Drawing = new DrawingGroup
+            {
+                Children =
+                {
+                    new GeometryDrawing(new SolidColorBrush(Color.FromArgb(0xD8, 0x2A, 0x08, 0x08)), null, new RectangleGeometry(new Rect(0, 0, 10, 10))),
+                    new GeometryDrawing(null, new Pen(new SolidColorBrush(Color.FromArgb(0x90, 0xEF, 0x44, 0x44)), 1.5), new LineGeometry(new Point(0, 10), new Point(10, 0))),
+                },
+            },
+        };
+        stripes.Freeze();
+        return stripes;
+    }
+
+    /// <summary>Draws removed parts, split lines and the selected part over the filmstrip.</summary>
+    void DrawParts()
+    {
+        PartsLayer.Children.Clear();
+        if (_video is null || _splits.Count == 0) return;
+        double w = TimelineWidth;
+        var parts = Parts();
+        for (int index = 0; index < parts.Count; index++)
+        {
+            var part = parts[index];
+            double x1 = Math.Clamp(ToX(part.Start), -2, w + 2), x2 = Math.Clamp(ToX(part.End), -2, w + 2);
+            if (x2 - x1 < 0.5) continue;
+            bool removed = IsRemoved(index);
+            bool selected = _selectedPart == index;
+            if (removed)
+            {
+                var rect = new Rectangle { Width = x2 - x1, Height = 64, Fill = RemovedFill };
+                Canvas.SetLeft(rect, x1);
+                Canvas.SetTop(rect, 6);
+                PartsLayer.Children.Add(rect);
+                if (x2 - x1 > 22)
+                {
+                    var icon = new TextBlock
+                    {
+                        Text = "\uE74D", FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 14,
+                        Foreground = new SolidColorBrush(Color.FromRgb(0xF8, 0x71, 0x71)), Width = x2 - x1, TextAlignment = TextAlignment.Center,
+                    };
+                    Canvas.SetLeft(icon, x1);
+                    Canvas.SetTop(icon, 30);
+                    PartsLayer.Children.Add(icon);
+                }
+            }
+            if (selected)
+            {
+                var frame = new Border
+                {
+                    Width = Math.Max(4, x2 - x1), Height = 68, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(4),
+                    BorderBrush = removed ? new SolidColorBrush(Color.FromRgb(0xF8, 0x71, 0x71)) : Brushes.White,
+                    Background = removed ? null : new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF)),
+                };
+                Canvas.SetLeft(frame, x1);
+                Canvas.SetTop(frame, 4);
+                PartsLayer.Children.Add(frame);
+            }
+        }
+        foreach (var split in _splits)
+        {
+            double x = ToX(split);
+            if (x < -1 || x > w + 1) continue;
+            var line = new Rectangle { Width = 2, Height = 70, Fill = new SolidColorBrush(Color.FromArgb(0xE6, 0xE5, 0xE5, 0xE5)) };
+            Canvas.SetLeft(line, x - 1);
+            Canvas.SetTop(line, 3);
+            PartsLayer.Children.Add(line);
+        }
     }
 
     // =====================================================================
@@ -726,8 +1183,8 @@ public partial class CutterPage : UserControl, IToolPage
         if (title.Length > 0 && !title.Equals("SoundHandle", StringComparison.OrdinalIgnoreCase)) return title;
         // The NVIDIA app's "separate tracks" option writes game/PC sound first, then the microphone.
         if (info.AudioTracks == 2 && Path.GetFileName(info.Path).Contains(".DVR", StringComparison.OrdinalIgnoreCase))
-            return index == 0 ? "Game & PC" : "Microphone";
-        return $"Track {index + 1}";
+            return index == 0 ? L.T("Game & PC") : L.T("Microphone");
+        return L.F("Track {0}", index + 1);
     }
 
     void BuildTrackRows(VideoInfo info)
@@ -756,7 +1213,7 @@ public partial class CutterPage : UserControl, IToolPage
             {
                 Style = (Style)FindResource("MediaSlider"), Minimum = 0, Maximum = 2, Value = _trackVolumes[i],
                 SmallChange = 0.05, LargeChange = 0.1, Margin = new Thickness(0, 4, 0, 0),
-                ToolTip = "Volume of this track (double-click: 100%)",
+                ToolTip = L.T("Volume of this track (double-click: 100%)"),
             };
             var percent = new TextBlock
             {
@@ -813,8 +1270,8 @@ public partial class CutterPage : UserControl, IToolPage
         bool muted = _trackMuted[track] || _trackVolumes[track] <= 0;
         mute.Content = muted ? "\uE74F" : "\uE767";
         mute.Foreground = (Brush)FindResource(muted ? "Danger" : "Text2");
-        mute.ToolTip = muted ? "Unmute" : "Mute";
-        percent.Text = muted ? "Off" : $"{_trackVolumes[track] * 100:0}%";
+        mute.ToolTip = muted ? L.T("Unmute") : L.T("Mute");
+        percent.Text = muted ? L.T("Off") : $"{_trackVolumes[track] * 100:0}%";
         percent.Opacity = muted ? 0.6 : 1;
         Player.SetTrackVolume(track, muted ? 0 : _trackVolumes[track]);
     }
@@ -840,16 +1297,28 @@ public partial class CutterPage : UserControl, IToolPage
         UpdateEstimate();
     }
 
-    TimeSpan? EndOrNull => _video is not null && _end >= _video.Duration ? null : _end;
+    /// <param name="keyframeParts">Fast mode with several parts: the kept parts with each start moved to its keyframe.</param>
+    EncodePlan CreatePlan(VideoInfo video, string workDir, IReadOnlyList<(TimeSpan Start, TimeSpan End)>? keyframeParts = null)
+    {
+        var parts = KeptParts();
+        if (parts.Count == 0) throw new InvalidOperationException(L.T("Every part of the clip is cut out. Restore a part to export something."));
+        var output = FastRadio.IsChecked == true
+            ? _state.Settings.BuildOutputPath(video.Path, "_cut", VideoEngine.CopyCutExtension(video.Path))
+            : _state.Settings.BuildOutputPath(video.Path, "_cut", ".mp4");
+        if (parts.Count == 1) return PlanRange(video, parts[0].Start, parts[0].End, output, workDir);
+        if (FastRadio.IsChecked == true)
+            return VideoEngine.CreateCopyJoinPlan(video, keyframeParts ?? parts, RemoveAudioSwitch.IsChecked == true && RemoveAudioSwitch.IsEnabled,
+                output, workDir, TrackVolumes);
+        // Precise: encode each part, then join them losslessly.
+        return VideoEngine.CreateJoinPlan(parts, (a, b, file) => PlanRange(video, a, b, file, workDir), Path.GetExtension(output), output, workDir);
+    }
 
-    EncodePlan CreatePlan(VideoInfo video, string workDir)
+    EncodePlan PlanRange(VideoInfo video, TimeSpan start, TimeSpan end, string output, string workDir)
     {
         bool removeAudio = RemoveAudioSwitch.IsChecked == true && RemoveAudioSwitch.IsEnabled;
+        TimeSpan? endOrNull = end >= video.Duration ? null : end;
         if (FastRadio.IsChecked == true)
-        {
-            var output = _state.Settings.BuildOutputPath(video.Path, "_cut", VideoEngine.CopyCutExtension(video.Path));
-            return VideoEngine.CreateCopyCutPlan(video, _start, EndOrNull, removeAudio, output, workDir, TrackVolumes);
-        }
+            return VideoEngine.CreateCopyCutPlan(video, start, endOrNull, removeAudio, output, workDir, TrackVolumes);
 
         var codec = video.VideoCodec == "hevc" ? CodecChoice.H265 : CodecChoice.H264;
         var options = new CompressOptions
@@ -858,11 +1327,11 @@ public partial class CutterPage : UserControl, IToolPage
             Codec = codec,
             RemoveAudio = removeAudio,
             UseHardware = _state.Settings.UseHardware && _state.Encoders.VendorFor(codec) != HwVendor.None,
-            TrimStart = _start,
-            TrimEnd = EndOrNull,
+            TrimStart = start,
+            TrimEnd = endOrNull,
             TrackVolumes = TrackVolumes,
         };
-        return VideoEngine.CreatePlan(video, options, _state.Encoders, _state.Settings.BuildOutputPath(video.Path, "_cut", ".mp4"), workDir);
+        return VideoEngine.CreatePlan(video, options, _state.Encoders, output, workDir);
     }
 
     void UpdateEstimate()
@@ -873,7 +1342,7 @@ public partial class CutterPage : UserControl, IToolPage
             var plan = CreatePlan(_video, Path.GetTempPath());
             long estimate = plan.EstimatedBytes;
             if (FastRadio.IsChecked == true && _video.Duration > TimeSpan.Zero)
-                estimate = (long)(_video.SizeBytes * ((_end - EffectiveStart).TotalSeconds / _video.Duration.TotalSeconds));
+                estimate = (long)(_video.SizeBytes * ((KeptLength + (_start - EffectiveStart)).TotalSeconds / _video.Duration.TotalSeconds));
             SummarySize.Text = "≈ " + Format.Size(estimate);
             CutButton.IsEnabled = true;
         }
@@ -892,11 +1361,22 @@ public partial class CutterPage : UserControl, IToolPage
         EncodePlan plan;
         try
         {
-            plan = CreatePlan(video, Path.Combine(Path.GetTempPath(), "compress-" + Guid.NewGuid().ToString("N")));
+            // A lossless join must start every part on a keyframe, or picture and sound drift apart at the joins.
+            List<(TimeSpan Start, TimeSpan End)>? keyframeParts = null;
+            if (FastRadio.IsChecked == true && KeptParts() is { Count: > 1 } kept)
+            {
+                keyframeParts = [];
+                foreach (var (start, end) in kept)
+                {
+                    var keyframe = await VideoEngine.FindKeyframeAtOrBeforeAsync(_state.Tools, video.Path, start) ?? start;
+                    keyframeParts.Add((keyframe, end));
+                }
+            }
+            plan = CreatePlan(video, Path.Combine(Path.GetTempPath(), "compress-" + Guid.NewGuid().ToString("N")), keyframeParts);
         }
         catch (InvalidOperationException ex)
         {
-            ShowError("Can't cut with these settings", ex.Message);
+            ShowError(L.T("Can't cut with these settings"), ex.Message);
             return;
         }
 
@@ -940,9 +1420,9 @@ public partial class CutterPage : UserControl, IToolPage
         catch (Exception ex)
         {
             string message = ex.Message;
-            if (plan.IsHardware) message += "\n\nTip: turn off GPU acceleration on the Compress page and try again.";
-            else if (FastRadio.IsChecked == true) message += "\n\nTip: try Precise mode, which works with every format.";
-            ShowError("Cut failed", message);
+            if (plan.IsHardware) message += "\n\n" + L.T("Tip: turn off GPU acceleration on the Compress page and try again.");
+            else if (FastRadio.IsChecked == true) message += "\n\n" + L.T("Tip: try Precise mode, which works with every format.");
+            ShowError(L.T("Cut failed"), message);
         }
         finally
         {
@@ -973,14 +1453,14 @@ public partial class CutterPage : UserControl, IToolPage
         }
         catch { /* fall back to the planned length */ }
 
-        DoneFileText.Text = note is not null ? $"Saved as {Path.GetFileName(resultPath)}. {note}"
-            : resultPath != plan.OutputPath ? $"Replaced {Path.GetFileName(resultPath)}. The original is in the Recycle Bin."
-            : $"Saved as {Path.GetFileName(resultPath)}";
+        DoneFileText.Text = note is not null ? L.F("Saved as {0}. {1}", Path.GetFileName(resultPath), note)
+            : resultPath != plan.OutputPath ? L.F("Replaced {0}. The original is in the Recycle Bin.", Path.GetFileName(resultPath))
+            : L.F("Saved as {0}", Path.GetFileName(resultPath));
         DoneLength.Text = $"{length.TotalSeconds.ToString("0.00", CultureInfo.InvariantCulture)} s";
         DoneSize.Text = Format.Size(size);
-        DoneDetails.Text = $"{plan.EncoderLabel} · {plan.Width}×{plan.Height} · took {Format.Time(elapsed)}";
+        DoneDetails.Text = L.F("{0} · {1}×{2} · took {3}", plan.EncoderLabel, plan.Width, plan.Height, Format.Time(elapsed));
         CopyFileIcon.Text = "\uE8C8";
-        CopyFileText.Text = "Copy file (paste into Discord)";
+        CopyFileText.Text = L.T("Copy file (paste into Discord)");
         ShowPanel(DonePanel);
         Ui.NotifyFinished(this);
     }
@@ -991,7 +1471,7 @@ public partial class CutterPage : UserControl, IToolPage
     {
         bool ok = Ui.CopyFileToClipboard(_resultPath);
         CopyFileIcon.Text = ok ? "\uE73E" : "\uE783";
-        CopyFileText.Text = ok ? "Copied. Paste it with Ctrl+V" : "Could not copy the file";
+        CopyFileText.Text = ok ? L.T("Copied. Paste it with Ctrl+V") : L.T("Could not copy the file");
     }
 
     void SendToCompress_Click(object sender, RoutedEventArgs e)

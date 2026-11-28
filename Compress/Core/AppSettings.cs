@@ -13,6 +13,10 @@ public sealed class AppSettings
     public bool UseHardware { get; set; } = true;
     /// <summary>Mix separate audio tracks (game + mic) into one when exporting.</summary>
     public bool MixAudioTracks { get; set; } = true;
+    /// <summary>Voice clean-up for every export (see VideoEngine.CleanMic / DuckGame / EvenLoudness).</summary>
+    public bool CleanMic { get; set; }
+    public bool DuckGame { get; set; }
+    public bool EvenLoudness { get; set; }
     /// <summary>Exports replace the video they were made from (original goes to the Recycle Bin) instead of being saved next to it.</summary>
     public bool ReplaceOriginal { get; set; }
     /// <summary>Cutter: last volume per audio track (game, mic, ...), reused for the next clip.</summary>
@@ -20,6 +24,8 @@ public sealed class AppSettings
     public double LastTargetMb { get; set; } = 10;
     /// <summary>Page shown on start: Compress, Cutter, Resize, Shorts or Converter.</summary>
     public string LastPage { get; set; } = "Compress";
+    /// <summary>App language code (see <see cref="L.Languages"/>); null = the Windows language.</summary>
+    public string? Language { get; set; }
 
     /// <summary>Download new versions from GitHub in the background (see Core/Updater.cs).</summary>
     public bool AutoUpdate { get; set; } = true;

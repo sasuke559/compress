@@ -16,7 +16,7 @@ public static class OutputFiles
         var target = Path.ChangeExtension(original, Path.GetExtension(output));
         bool sameName = string.Equals(target, original, StringComparison.OrdinalIgnoreCase);
         if (!sameName && File.Exists(target))
-            return (output, $"Kept the original because {Path.GetFileName(target)} already exists.");
+            return (output, L.F("Kept the original because {0} already exists.", Path.GetFileName(target)));
 
         // The player may need a moment to release the file after closing.
         for (int attempt = 0; ; attempt++)
@@ -29,7 +29,7 @@ public static class OutputFiles
             }
             catch (OperationCanceledException)
             {
-                return (output, "Kept the original (moving it to the Recycle Bin was cancelled).");
+                return (output, L.T("Kept the original (moving it to the Recycle Bin was cancelled)."));
             }
             catch (IOException) when (attempt < 10)
             {
@@ -37,7 +37,7 @@ public static class OutputFiles
             }
             catch (Exception ex)
             {
-                return (output, $"Kept the original: {ex.Message}");
+                return (output, L.F("Kept the original: {0}", ex.Message));
             }
         }
 

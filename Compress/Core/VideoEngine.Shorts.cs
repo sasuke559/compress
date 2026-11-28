@@ -26,7 +26,7 @@ public static partial class VideoEngine
     public static EncodePlan CreateShortsPlan(VideoInfo v, ShortsLayout layout, ShortsOptions o, EncoderSupport support, string outputPath, string workDir)
     {
         double sw = v.DisplayWidth, sh = v.DisplayHeight;
-        if (sw <= 0 || sh <= 0) throw new InvalidOperationException("The size of this video could not be read.");
+        if (sw <= 0 || sh <= 0) throw new InvalidOperationException(L.T("The size of this video could not be read."));
 
         const int W = ShortsLayout.Width, H = ShortsLayout.Height;
         var vendor = o.UseHardware ? support.VendorFor(CodecChoice.H264) : HwVendor.None;
@@ -40,7 +40,7 @@ public static partial class VideoEngine
         double srcFps = v.Fps > 0 ? v.Fps : 30;
         double fps = o.Limit60 && srcFps > 60.5 ? 60 : srcFps;
 
-        var elements = layout.Elements.Where(e => e.Visible && e.OutW > 0 && e.SrcW > 0 && e.SrcH > 0).ToList();
+        var elements = layout.Elements.Where(e => layout.ShowsElement(e) && e.OutW > 0 && e.SrcW > 0 && e.SrcH > 0).ToList();
         bool blur = !layout.FillsFrame && layout.Background == ShortsBackground.Blur;
         bool tonemap = v.IsHdr && support.CanTonemap;
 
@@ -63,7 +63,7 @@ public static partial class VideoEngine
 
         var graph = new List<string>();
         string head = pre.Count > 0 ? string.Join(",", pre) + "," : "";
-        graph.Add(outputs.Count == 1 ? $"[0:v]{head}null[m]" : $"[0:v]{head}split={outputs.Count}{string.Concat(outputs)}");
+        graph.Add(outputs.Count == 1 ? $"[0:v]{head}null[m]" : $"[0:v]{head}split={outputs.Count}{string.Concat(outputs)}"); // noloc
 
         var frame = layout.FrameRect();
         graph.Add($"[m]{Crop(layout.CropRect(sw, sh))},scale={Even(frame.Width)}:{Even(frame.Height)}:flags=lanczos,setsar=1[main]");
@@ -98,7 +98,7 @@ public static partial class VideoEngine
             graph.Add($"{current}subtitles={SubtitlesFile}[sub]");
             current = "[sub]";
         }
-        graph.Add($"{current}format={(vendor == HwVendor.Intel ? "nv12" : "yuv420p")}[out]");
+        graph.Add($"{current}format={(vendor == HwVendor.Intel ? "nv12" : "yuv420p")}[out]"); // noloc
 
         bool keepAudio = v.HasAudio && !o.RemoveAudio;
         int audioKbps = keepAudio && v.AudioBitRate > 0 ? Math.Clamp((int)Math.Ceiling(v.AudioBitRate / 1000.0 / 16) * 16, 96, 192) : 192;
@@ -138,7 +138,7 @@ public static partial class VideoEngine
             Height = H,
             Fps = fps,
             EstimatedBytes = (long)(kbps * 1000.0 * duration / 8),
-            Note = tonemap ? "HDR video converted to SDR so colors look right everywhere." : null,
+            Note = tonemap ? L.T("HDR video converted to SDR so colors look right everywhere.") : null,
             IsHardware = vendor != HwVendor.None,
         };
     }

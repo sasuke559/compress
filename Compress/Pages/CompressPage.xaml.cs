@@ -84,6 +84,13 @@ public partial class CompressPage : UserControl, IToolPage
         if (Ui.PickVideo(this) is { } file) _ = LoadVideoAsync(file);
     }
 
+    /// <summary>Opens the video picked on another page, unless this page is working or already shows it.</summary>
+    public void OfferVideo(string path)
+    {
+        if (IsBusy || _loadingVideo || IsBatch || (_video is not null && string.Equals(_video.Path, path, StringComparison.OrdinalIgnoreCase))) return;
+        _ = LoadVideoAsync(path);
+    }
+
     public async Task LoadVideoAsync(string path)
     {
         if (IsBusy || _loadingVideo || _state.Tools is null) return;
@@ -96,6 +103,7 @@ public partial class CompressPage : UserControl, IToolPage
             var info = await VideoEngine.ProbeAsync(_state.Tools, path);
             LeaveBatch();
             _video = info;
+            _state.SetCurrentVideo(path);
             _resultPath = null;
             _trimStart = TimeSpan.Zero;
             _trimEnd = null;
@@ -105,10 +113,10 @@ public partial class CompressPage : UserControl, IToolPage
             {
                 $"{info.DisplayWidth} × {info.DisplayHeight}",
                 $"{Format.Fps(info.Fps)} fps",
-                Format.Codec(info.VideoCodec) + (info.IsHdr ? " HDR" : ""),
+                Format.Codec(info.VideoCodec) + (info.IsHdr ? L.T(" HDR") : ""),
                 info.VideoBitRate > 0 ? (info.VideoBitRate / 1_000_000.0).ToString("0.#", CultureInfo.InvariantCulture) + " Mbit/s" : null,
                 Format.Time(info.Duration),
-                info.HasAudio ? null : "No audio",
+                info.HasAudio ? null : L.T("No audio"),
             }.Where(s => s is not null));
 
             RemoveAudioSwitch.IsEnabled = info.HasAudio;
@@ -125,7 +133,7 @@ public partial class CompressPage : UserControl, IToolPage
         }
         catch (Exception ex)
         {
-            if (EditorView.Visibility == Visibility.Visible) ShowError("Could not open video", ex.Message);
+            if (EditorView.Visibility == Visibility.Visible) ShowError(L.T("Could not open video"), ex.Message);
             else
             {
                 EmptyError.Text = ex.Message;
@@ -301,15 +309,15 @@ public partial class CompressPage : UserControl, IToolPage
     {
         if (_state.DetectingEncoders)
         {
-            HardwareHint.Text = "Detecting…";
+            HardwareHint.Text = L.T("Detecting…");
             HardwareSwitch.IsEnabled = false;
             return;
         }
         var vendor = _state.Encoders.VendorFor(CodecH265.IsChecked == true ? CodecChoice.H265 : CodecChoice.H264);
         HardwareSwitch.IsEnabled = vendor != HwVendor.None;
         HardwareHint.Text = vendor != HwVendor.None
-            ? $"{Format.Vendor(vendor)} · much faster. Turn off for the smallest files."
-            : _state.Encoders.Any ? "Not available for this codec." : "No supported GPU encoder found.";
+            ? L.F("{0} · much faster. Turn off for the smallest files.", Format.Vendor(vendor))
+            : _state.Encoders.Any ? L.T("Not available for this codec.") : L.T("No supported GPU encoder found.");
     }
 
     void TargetBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -367,7 +375,7 @@ public partial class CompressPage : UserControl, IToolPage
             long reference = SourceClipBytes(_video);
             double ratio = 1 - (double)plan.EstimatedBytes / Math.Max(1, reference);
             EstimateText.Text = $"≈ {Format.Size(plan.EstimatedBytes)}";
-            EstimateSub.Text = $"{plan.Width}×{plan.Height} · {Format.Fps(plan.Fps)} fps";
+            EstimateSub.Text = L.F("{0}×{1} · {2} fps", plan.Width, plan.Height, Format.Fps(plan.Fps));
             if (ratio > 0.01) EstimateText.Text += $"  (−{ratio * 100:0}%)";
 
             PlanNote.Text = plan.Note ?? "";
@@ -375,7 +383,7 @@ public partial class CompressPage : UserControl, IToolPage
             PlanNote.Visibility = plan.Note is null ? Visibility.Collapsed : Visibility.Visible;
             if (TargetRadio.IsChecked == true && plan.EstimatedBytes >= reference)
             {
-                PlanNote.Text = "The target is larger than the original. Pick a smaller size.";
+                PlanNote.Text = L.T("The target is larger than the original. Pick a smaller size.");
                 PlanNote.Foreground = (Brush)FindResource("Warning");
                 PlanNote.Visibility = Visibility.Visible;
             }
@@ -415,7 +423,7 @@ public partial class CompressPage : UserControl, IToolPage
         }
         catch (InvalidOperationException ex)
         {
-            ShowError("Can't compress with these settings", ex.Message);
+            ShowError(L.T("Can't compress with these settings"), ex.Message);
             return;
         }
 
@@ -441,8 +449,8 @@ public partial class CompressPage : UserControl, IToolPage
             {
                 File.Delete(plan.OutputPath);
                 plan = NewPlan(video, retry);
-                retryNote = "The original was already very efficient, so a size limit was applied automatically.";
-                await RunPlanAsync(plan, "Re-encoding with a size limit · ");
+                retryNote = L.T("The original was already very efficient, so a size limit was applied automatically.");
+                await RunPlanAsync(plan, L.T("Re-encoding with a size limit") + " · ");
             }
 
             ProgressPanel.Stop();
@@ -470,8 +478,8 @@ public partial class CompressPage : UserControl, IToolPage
         {
             string message = ex.Message;
             if (plan.IsHardware)
-                message += "\n\nTip: turn off GPU acceleration under Advanced settings and try again.";
-            ShowError("Compression failed", message);
+                message += "\n\n" + L.T("Tip: turn off GPU acceleration under Advanced settings and try again.");
+            ShowError(L.T("Compression failed"), message);
         }
         finally
         {
@@ -549,12 +557,12 @@ public partial class CompressPage : UserControl, IToolPage
         double ratio = 1 - (double)after / Math.Max(1, before);
 
         DoneFileText.Text = resultPath != plan.OutputPath
-            ? $"Replaced {Path.GetFileName(resultPath)}. The original is in the Recycle Bin."
-            : $"Saved as {Path.GetFileName(resultPath)}";
+            ? L.F("Replaced {0}. The original is in the Recycle Bin.", Path.GetFileName(resultPath))
+            : L.F("Saved as {0}", Path.GetFileName(resultPath));
         BeforeText.Text = Format.Size(before) + (IsTrimmed ? " *" : "");
         AfterText.Text = Format.Size(after);
-        DoneDetails.Text = $"{plan.Width}×{plan.Height} · {Format.Fps(plan.Fps)} fps · {plan.EncoderLabel} · took {Format.Time(elapsed)}"
-            + (IsTrimmed ? $"\n* share of the original for the trimmed {plan.Duration.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s" : "");
+        DoneDetails.Text = L.F("{0}×{1} · {2} fps · {3} · took {4}", plan.Width, plan.Height, Format.Fps(plan.Fps), plan.EncoderLabel, Format.Time(elapsed))
+            + (IsTrimmed ? "\n" + L.F("* share of the original for the trimmed {0} s", plan.Duration.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)) : "");
 
         ReductionText.Text = ratio >= 0 ? $"−{ratio * 100:0}%" : $"+{-ratio * 100:0}%";
         ReductionText.Foreground = (Brush)FindResource(ratio >= 0 ? "Accent" : "Warning");
@@ -565,8 +573,8 @@ public partial class CompressPage : UserControl, IToolPage
         DoneWarning.Visibility = notes.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         CopyFileIcon.Text = "\uE8C8";
-        CopyFileText.Text = "Copy file (paste into Discord)";
-        DoneTitle.Text = "Compression complete";
+        CopyFileText.Text = L.T("Copy file (paste into Discord)");
+        DoneTitle.Text = L.T("Compression complete");
         CopyFileButton.Visibility = Visibility.Visible;
         TryOtherButton.Visibility = Visibility.Visible;
         ShowPanel(DonePanel);
@@ -589,7 +597,7 @@ public partial class CompressPage : UserControl, IToolPage
     {
         bool ok = Ui.CopyFileToClipboard(_resultPath);
         CopyFileIcon.Text = ok ? "\uE73E" : "\uE783";
-        CopyFileText.Text = ok ? "Copied. Paste it with Ctrl+V" : "Could not copy the file";
+        CopyFileText.Text = ok ? L.T("Copied. Paste it with Ctrl+V") : L.T("Could not copy the file");
     }
 
     void BackToSettings_Click(object sender, RoutedEventArgs e)

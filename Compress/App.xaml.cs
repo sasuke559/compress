@@ -48,7 +48,7 @@ public partial class App : Application
 
         e.Handled = true;
         var answer = MessageBox.Show(MainWindow,
-            $"Something went wrong:\n\n{e.Exception.Message}\n\nThe app keeps running. Details were saved to:\n{log}\n\nReport this bug so it can be fixed?",
+            L.F("Something went wrong:\n\n{0}\n\nThe app keeps running. Details were saved to:\n{1}\n\nReport this bug so it can be fixed?", e.Exception.Message, log),
             "Compress", MessageBoxButton.YesNo, MessageBoxImage.Warning);
         if (answer == MessageBoxResult.Yes && MainWindow is MainWindow main) main.ReportError(e.Exception);
     }

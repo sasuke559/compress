@@ -42,8 +42,8 @@ public static class Feedback
         return string.Join("\n",
             $"App: Compress {AppVersion}",
             $"Windows: {RuntimeInformation.OSDescription} ({RuntimeInformation.OSArchitecture})",
-            $"FFmpeg: {(state.Tools is null ? "not installed" : ffmpegVersion ?? "found")}",
-            $"GPU encoding: {(enc.Any ? $"H.264 {Format.Vendor(enc.H264)}, H.265 {Format.Vendor(enc.Hevc)}" : "none, CPU")}",
+            $"FFmpeg: {(state.Tools is null ? "not installed" : ffmpegVersion ?? "found")}", // noloc
+            $"GPU encoding: {(enc.Any ? $"H.264 {Format.Vendor(enc.H264)}, H.265 {Format.Vendor(enc.Hevc)}" : "none, CPU")}", // noloc
             $"Page: {page}");
     }
 
@@ -71,7 +71,7 @@ public static class Feedback
     /// <summary>Posts the report as a Discord embed; system info and the last error go along when <paramref name="systemInfo"/> is set.</summary>
     public static async Task SendAsync(FeedbackKind kind, string title, string description, string? contact, string? systemInfo)
     {
-        if (CooldownLeft > 0) throw new InvalidOperationException($"Please wait {CooldownLeft} s before sending another report.");
+        if (CooldownLeft > 0) throw new InvalidOperationException(L.F("Please wait {0} s before sending another report.", CooldownLeft));
 
         static string Cut(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
 
@@ -93,7 +93,7 @@ public static class Feedback
                     description = Cut(description.Trim(), 4000),
                     color = kind == FeedbackKind.Bug ? 0xEF4444 : 0x84CC16,
                     fields,
-                    footer = new { text = $"Compress {AppVersion}" },
+                    footer = new { text = $"Compress {AppVersion}" }, // noloc
                     timestamp = DateTime.UtcNow.ToString("o"),
                 },
             },
@@ -109,8 +109,8 @@ public static class Feedback
         using var response = await http.PostAsync(Usage.Server + "/feedback", form);
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException(response.StatusCode == System.Net.HttpStatusCode.TooManyRequests
-                ? "Too many reports right now, try again in a minute."
-                : $"The server answered {(int)response.StatusCode}.");
+                ? L.T("Too many reports right now, try again in a minute.")
+                : L.F("The server answered {0}.", (int)response.StatusCode));
 
         _lastSent = DateTime.UtcNow;
     }

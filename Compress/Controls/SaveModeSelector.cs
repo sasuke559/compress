@@ -38,7 +38,7 @@ public sealed class SaveModeSelector : StackPanel
         // RadioButton groups are window-wide, so every selector needs its own group.
         string group = "SaveMode" + ++_instances;
 
-        var label = new TextBlock { Text = "SAVE AS" };
+        var label = new TextBlock { Text = L.T("SAVE AS") };
         label.SetResourceReference(StyleProperty, "Label");
 
         _newFile = Segment("New file", group, "Keep the original and save the result next to it");
@@ -59,7 +59,7 @@ public sealed class SaveModeSelector : StackPanel
 
     RadioButton Segment(string text, string group, string tip)
     {
-        var radio = new RadioButton { Content = text, GroupName = group, ToolTip = tip };
+        var radio = new RadioButton { Content = L.T(text), GroupName = group, ToolTip = L.T(tip) };
         radio.SetResourceReference(StyleProperty, "Segment");
         radio.Checked += Changed;
         return radio;
@@ -78,7 +78,7 @@ public sealed class SaveModeSelector : StackPanel
         _updating = true;
         (_state.Settings.ReplaceOriginal ? _replace : _newFile).IsChecked = true;
         _updating = false;
-        _note.Text = _state.Settings.ReplaceOriginal ? ReplaceHint : NewFileHint;
+        _note.Text = L.T(_state.Settings.ReplaceOriginal ? ReplaceHint : NewFileHint);
     }
 
     void Changed(object sender, RoutedEventArgs e)

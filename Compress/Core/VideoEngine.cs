@@ -76,6 +76,8 @@ public sealed class EncodePlan
     /// <summary>Text files the passes read from the work folder (e.g. subtitles), written before the first pass.</summary>
     public IReadOnlyDictionary<string, string>? WorkFiles { get; init; }
     public TimeSpan Duration { get; init; }
+    /// <summary>Length each pass works through, when the passes cover different parts (joined clips); null = every pass covers <see cref="Duration"/>.</summary>
+    public IReadOnlyList<TimeSpan>? PassDurations { get; init; }
     public int Width { get; init; }
     public int Height { get; init; }
     public double Fps { get; init; }
@@ -120,6 +122,7 @@ public static partial class VideoEngine
     /// </summary>
     static (string? Graph, string[] Map) AudioSource(VideoInfo v, IReadOnlyList<double>? volumes = null)
     {
+        if (CleanMic || DuckGame || EvenLoudness) return VoiceAudioSource(v, volumes, 0, "aout");
         int n = v.AudioTracks;
         if (n < 2) return (null, ["-map", "0:a:0"]);
 
@@ -138,8 +141,81 @@ public static partial class VideoEngine
 
         var graph = string.Join(";", active.Select(i => $"[0:a:{i}]volume={vol[i].ToString("0.###", Inv)}[t{i}]")) + ";" +
                     string.Concat(active.Select(i => $"[t{i}]")) +
-                    (active.Length > 1 ? $"amix=inputs={active.Length}:duration=longest:dropout_transition=0:normalize=0[aout]" : "anull[aout]");
+                    (active.Length > 1 ? $"amix=inputs={active.Length}:duration=longest:dropout_transition=0:normalize=0[aout]" : "anull[aout]"); // noloc
         return (graph, ["-map", "[aout]"]);
+    }
+
+    // ---------------------------------------------------------------- voice clean-up (set from the settings)
+
+    /// <summary>Remove background noise (keyboard, fan, hum) from the microphone track with RNNoise.</summary>
+    public static bool CleanMic { get; set; }
+
+    /// <summary>Turn the game sound down while the microphone has speech (mixed tracks only).</summary>
+    public static bool DuckGame { get; set; }
+
+    /// <summary>Even out the overall loudness (EBU R128, −14 LUFS like YouTube and TikTok).</summary>
+    public static bool EvenLoudness { get; set; }
+
+    /// <summary>Speech model for <c>arnndn</c>, copied into the work folder by <see cref="RunAsync"/> when a pass uses it.</summary>
+    const string VoiceModelFile = "voice.rnnn";
+
+    /// <summary>The microphone is the second track (NVIDIA app, OBS "separate tracks" setups); single-track clips have no own mic track.</summary>
+    const int MicTrack = 1;
+
+    /// <summary>
+    /// Like <see cref="AudioSource"/> with the voice clean-up applied, for input <paramref name="input"/>.
+    /// The result ends in [<paramref name="label"/>] (or [label_i] per track when the tracks stay separate).
+    /// </summary>
+    static (string? Graph, string[] Map) VoiceAudioSource(VideoInfo v, IReadOnlyList<double>? volumes, int input, string label, bool forceMix = false)
+    {
+        int n = Math.Max(1, v.AudioTracks);
+        string loud = EvenLoudness ? "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000" : "anull"; // noloc
+        string p = $"a{input}_"; // label prefix, unique per input
+
+        var vol = Enumerable.Range(0, n).Select(i => volumes is not null && i < volumes.Count ? Math.Clamp(volumes[i], 0, 4) : 1.0).ToArray();
+        var active = Enumerable.Range(0, n).Where(i => vol[i] > 0.001).ToArray();
+        if (active.Length == 0) return (null, []);
+
+        var graph = new List<string>();
+        foreach (int i in active)
+        {
+            var chain = new List<string>();
+            if (Math.Abs(vol[i] - 1) > 0.001) chain.Add("volume=" + vol[i].ToString("0.###", Inv));
+            // Cut rumble first, then let the speech model remove everything that is not voice.
+            if (CleanMic && n >= 2 && i == MicTrack) chain.Add($"highpass=f=80,arnndn=m={VoiceModelFile}"); // noloc
+            graph.Add($"[{input}:a:{i}]{(chain.Count > 0 ? string.Join(",", chain) : "anull")}[{p}t{i}]"); // noloc
+        }
+
+        if (n >= 2 && !MixAudioTracks && !forceMix)
+        {
+            // Separate tracks stay separate; each one is evened out on its own.
+            foreach (int i in active) graph.Add($"[{p}t{i}]{loud}[{label}_{i}]"); // noloc
+            return (string.Join(";", graph), active.SelectMany(i => new[] { "-map", $"[{label}_{i}]" }).ToArray());
+        }
+
+        var mixInputs = active.Select(i => $"[{p}t{i}]").ToList();
+        if (DuckGame && active.Contains(0) && active.Contains(MicTrack))
+        {
+            // The voice drives a compressor on the game sound: game gets quieter while you talk, back up in the pauses.
+            graph.Add($"[{p}t{MicTrack}]asplit=2[{p}mic][{p}key]"); // noloc
+            graph.Add($"[{p}t0][{p}key]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=400:makeup=1[{p}game]"); // noloc
+            mixInputs[Array.IndexOf(active, 0)] = $"[{p}game]";
+            mixInputs[Array.IndexOf(active, MicTrack)] = $"[{p}mic]";
+        }
+        graph.Add(mixInputs.Count > 1
+            ? $"{string.Concat(mixInputs)}amix=inputs={mixInputs.Count}:duration=longest:dropout_transition=0:normalize=0,{loud}[{label}]" // noloc
+            : $"{mixInputs[0]}{loud}[{label}]"); // noloc
+        return (string.Join(";", graph), ["-map", $"[{label}]"]);
+    }
+
+    /// <summary>Writes the speech model next to the passes that need it.</summary>
+    static async Task CopyVoiceModelAsync(EncodePlan plan, CancellationToken ct)
+    {
+        if (!plan.Passes.Any(pass => pass.Any(a => a.Contains("arnndn=", StringComparison.Ordinal)))) return;
+        await using var model = typeof(VideoEngine).Assembly.GetManifestResourceStream(VoiceModelFile)
+            ?? throw new InvalidOperationException("The voice clean-up model is missing from this build.");
+        await using var file = File.Create(Path.Combine(plan.WorkDir, VoiceModelFile));
+        await model.CopyToAsync(file, ct);
     }
 
     /// <summary>Kills every ffmpeg process this app started (used when the window closes mid-job).</summary>
@@ -158,7 +234,7 @@ public static partial class VideoEngine
         var (code, json, err) = await FfmpegTools.RunCaptureAsync(tools.Ffprobe,
             ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", path]);
         if (code != 0 || string.IsNullOrWhiteSpace(json))
-            throw new InvalidDataException(string.IsNullOrWhiteSpace(err) ? "This file could not be read." : err.Trim());
+            throw new InvalidDataException(string.IsNullOrWhiteSpace(err) ? L.T("This file could not be read.") : err.Trim());
 
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
@@ -181,7 +257,7 @@ public static partial class VideoEngine
                 }
             }
         }
-        if (video is not { } v) throw new InvalidDataException("No video stream was found in this file.");
+        if (video is not { } v) throw new InvalidDataException(L.T("No video stream was found in this file."));
 
         root.TryGetProperty("format", out var format);
         double duration = Num(format, "duration");
@@ -335,8 +411,111 @@ public static partial class VideoEngine
             Passes = [args],
             WorkDir = workDir,
             OutputPath = outputPath,
-            EncoderLabel = mixAudio ? "Stream copy · audio tracks adjusted" : "Stream copy · lossless",
+            EncoderLabel = mixAudio ? L.T("Stream copy · audio tracks adjusted") : L.T("Stream copy · lossless"),
             Duration = clip,
+            Width = v.DisplayWidth,
+            Height = v.DisplayHeight,
+            Fps = v.Fps,
+            EstimatedBytes = (long)(v.SizeBytes * share),
+        };
+    }
+
+    /// <summary>
+    /// Keeps several parts of one video and joins them: every part is exported into the work folder by
+    /// <paramref name="planPart"/> (lossless copy or re-encode), then all parts are concatenated without re-encoding.
+    /// </summary>
+    public static EncodePlan CreateJoinPlan(IReadOnlyList<(TimeSpan Start, TimeSpan End)> parts, Func<TimeSpan, TimeSpan, string, EncodePlan> planPart,
+        string partExtension, string outputPath, string workDir)
+    {
+        if (parts.Count == 0) throw new InvalidOperationException(L.T("Nothing is left to export: every part was cut out."));
+        var passes = new List<List<string>>();
+        var durations = new List<TimeSpan>();
+        var list = new StringBuilder();
+        EncodePlan? first = null;
+        long bytes = 0;
+        var total = TimeSpan.Zero;
+        for (int i = 0; i < parts.Count; i++)
+        {
+            string file = $"part{i}{partExtension}";
+            var part = planPart(parts[i].Start, parts[i].End, Path.Combine(workDir, file));
+            first ??= part;
+            passes.AddRange(part.Passes);
+            durations.AddRange(part.Passes.Select(_ => part.Duration));
+            list.Append("file '").Append(file).Append("'\n");
+            bytes += part.EstimatedBytes;
+            total += part.Duration;
+        }
+
+        var join = new List<string> { "-hide_banner", "-y", "-f", "concat", "-safe", "0", "-i", "parts.txt", "-map", "0", "-c", "copy", "-avoid_negative_ts", "make_zero" };
+        if (Path.GetExtension(outputPath).ToLowerInvariant() is ".mp4" or ".mov" or ".m4v") join.AddRange(["-movflags", "+faststart"]);
+        join.Add(outputPath);
+        passes.Add(join);
+        durations.Add(total);
+
+        var files = new Dictionary<string, string>(first!.WorkFiles ?? new Dictionary<string, string>()) { ["parts.txt"] = list.ToString() };
+        return new EncodePlan
+        {
+            Passes = passes,
+            PassDurations = durations,
+            WorkFiles = files,
+            WorkDir = workDir,
+            OutputPath = outputPath,
+            EncoderLabel = $"{first.EncoderLabel} · {parts.Count} parts joined",
+            Duration = total,
+            Width = first.Width,
+            Height = first.Height,
+            Fps = first.Fps,
+            EstimatedBytes = bytes,
+            Note = first.Note,
+            IsHardware = first.IsHardware,
+        };
+    }
+
+    /// <summary>
+    /// Lossless version of <see cref="CreateJoinPlan"/>: one pass through FFmpeg's concat demuxer with in/out points on the source,
+    /// so picture and sound of every part are cut at the same timestamps and stay in sync. Each part should start on a keyframe
+    /// (see <see cref="FindKeyframeAtOrBeforeAsync"/>), otherwise it shows a few frames from before its start.
+    /// </summary>
+    public static EncodePlan CreateCopyJoinPlan(VideoInfo v, IReadOnlyList<(TimeSpan Start, TimeSpan End)> parts, bool removeAudio, string outputPath,
+        string workDir, IReadOnlyList<double>? trackVolumes = null)
+    {
+        if (parts.Count == 0) throw new InvalidOperationException(L.T("Nothing is left to export: every part was cut out."));
+        string source = v.Path.Replace('\\', '/').Replace("'", @"'\''");
+        var list = new StringBuilder();
+        var total = TimeSpan.Zero;
+        foreach (var (start, end) in parts)
+        {
+            list.Append("file '").Append(source).Append("'\n");
+            if (start > TimeSpan.Zero) list.Append("inpoint ").Append(start.TotalSeconds.ToString("0.######", Inv)).Append('\n');
+            if (end < v.Duration) list.Append("outpoint ").Append(end.TotalSeconds.ToString("0.######", Inv)).Append('\n');
+            total += end - start;
+        }
+
+        var args = new List<string> { "-hide_banner", "-y", "-f", "concat", "-safe", "0", "-i", "parts.txt", "-map", "0:v:0" };
+        var (audioGraph, audioMap) = removeAudio || !v.HasAudio ? (null, []) : AudioSource(v, trackVolumes);
+        bool mixAudio = audioGraph is not null;
+        if (audioMap.Length == 0) args.Add("-an");
+        else if (mixAudio) args.AddRange(["-filter_complex", audioGraph!, .. audioMap]);
+        else args.AddRange(["-map", "0:a?"]);
+        args.AddRange(["-c", "copy"]);
+        if (mixAudio)
+        {
+            args.AddRange(["-c:a", "aac", "-b:a", "192k"]);
+            if (v.AudioChannels > 2) args.AddRange(["-ac", "2"]);
+        }
+        args.AddRange(["-avoid_negative_ts", "make_zero"]);
+        if (Path.GetExtension(outputPath).ToLowerInvariant() is ".mp4" or ".mov" or ".m4v") args.AddRange(["-movflags", "+faststart"]);
+        args.Add(outputPath);
+
+        double share = v.Duration.TotalSeconds > 0 ? total.TotalSeconds / v.Duration.TotalSeconds : 1;
+        return new EncodePlan
+        {
+            Passes = [args],
+            WorkFiles = new Dictionary<string, string> { ["parts.txt"] = list.ToString() },
+            WorkDir = workDir,
+            OutputPath = outputPath,
+            EncoderLabel = $"Stream copy · {parts.Count} parts joined",
+            Duration = total,
             Width = v.DisplayWidth,
             Height = v.DisplayHeight,
             Fps = v.Fps,
@@ -408,7 +587,7 @@ public static partial class VideoEngine
 
         if (o.Mode == QualityMode.TargetSize)
         {
-            if (o.TargetMb <= 0) throw new InvalidOperationException("Enter a target size in MB.");
+            if (o.TargetMb <= 0) throw new InvalidOperationException(L.T("Enter a target size in MB."));
             double totalKbps = o.TargetMb * 1024 * 1024 * 8 / 1000 / duration * 0.96; // container overhead
             if (keepAudio) audioKbps = Math.Min(audioKbps, totalKbps < 400 ? 48 : totalKbps < 1200 ? 96 : 128);
             videoKbps = (long)(totalKbps - audioKbps);
@@ -644,12 +823,14 @@ public static partial class VideoEngine
         {
             foreach (var (name, content) in plan.WorkFiles ?? new Dictionary<string, string>())
                 await File.WriteAllTextAsync(Path.Combine(plan.WorkDir, name), content, new System.Text.UTF8Encoding(false), ct);
+            await CopyVoiceModelAsync(plan, ct);
             for (int i = 0; i < plan.Passes.Count; i++)
             {
                 int pass = i;
                 await RunFfmpegAsync(tools.Ffmpeg, plan.Passes[i], plan.WorkDir, (seconds, speed) =>
                 {
-                    double f = plan.Duration.TotalSeconds > 0 ? Math.Clamp(seconds / plan.Duration.TotalSeconds, 0, 1) : 0;
+                    double length = plan.PassDurations is { } d && pass < d.Count ? d[pass].TotalSeconds : plan.Duration.TotalSeconds;
+                    double f = length > 0 ? Math.Clamp(seconds / length, 0, 1) : 0;
                     progress.Report(new EncodeProgress((pass + f) / plan.Passes.Count, speed, pass + 1, plan.Passes.Count));
                 }, ct);
             }
@@ -744,7 +925,7 @@ public static partial class VideoEngine
         {
             string message;
             lock (errors) message = string.Join(Environment.NewLine, errors);
-            throw new FfmpegException(string.IsNullOrWhiteSpace(message) ? $"FFmpeg exited with code {p.ExitCode}." : message);
+            throw new FfmpegException(string.IsNullOrWhiteSpace(message) ? L.F("FFmpeg exited with code {0}.", p.ExitCode) : message);
         }
     }
 }

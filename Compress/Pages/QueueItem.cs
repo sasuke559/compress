@@ -11,7 +11,7 @@ public sealed class QueueItem(string path) : INotifyPropertyChanged
 {
     QueueStatus _status = QueueStatus.Reading;
     double _progress;
-    string _statusText = "Reading…";
+    string _statusText = L.T("Reading…");
     string _details = "";
     VideoInfo? _info;
 

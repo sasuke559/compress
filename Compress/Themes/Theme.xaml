@@ -627,7 +627,10 @@
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock x:Name="Glyph" Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"
                                            FontFamily="{StaticResource IconFont}" FontSize="19" HorizontalAlignment="Center" />
-                                <ContentPresenter HorizontalAlignment="Center" Margin="0,5,0,0" TextElement.FontSize="11" TextElement.FontWeight="SemiBold" />
+                                <!-- Long names in other languages shrink a little instead of being cut off -->
+                                <Viewbox StretchDirection="DownOnly" MaxWidth="60" Margin="0,5,0,0" HorizontalAlignment="Center">
+                                    <ContentPresenter TextElement.FontSize="11" TextElement.FontWeight="SemiBold" />
+                                </Viewbox>
                             </StackPanel>
                         </Border>
                     </Grid>

@@ -31,8 +31,8 @@ public partial class FeedbackPanel : UserControl
         if (kind is { } k) (k == FeedbackKind.Idea ? KindIdea : KindBug).IsChecked = true;
         if (title is not null) TitleBox.Text = title;
         if (description is not null) DescriptionBox.Text = description;
-        if (!_sending) SetStatus("Goes straight to the developer, no account needed.");
-        CopyText.Text = "Copy";
+        if (!_sending) SetStatus(L.T("Goes straight to the developer, no account needed."));
+        CopyText.Text = L.T("Copy");
 
         Visibility = Visibility.Visible;
         Opacity = 0;
@@ -64,11 +64,11 @@ public partial class FeedbackPanel : UserControl
     {
         if (TitleHint is null || DescriptionHint is null) return; // Checked fires during InitializeComponent
         bool bug = Kind == FeedbackKind.Bug;
-        TitleHint.Text = bug ? "Short summary, e.g. \"Cutter freezes on 4K clips\"" : "Short summary, e.g. \"Add a speed slider to the Cutter\"";
-        DescriptionLabel.Text = bug ? "WHAT HAPPENED?" : "YOUR IDEA";
+        TitleHint.Text = bug ? L.T("Short summary, e.g. \"Cutter freezes on 4K clips\"") : L.T("Short summary, e.g. \"Add a speed slider to the Cutter\"");
+        DescriptionLabel.Text = bug ? L.T("WHAT HAPPENED?") : L.T("YOUR IDEA");
         DescriptionHint.Text = bug
-            ? "What did you do, what happened, and what did you expect instead? Steps to repeat it help the most."
-            : "What should Compress do, and what would you use it for?";
+            ? L.T("What did you do, what happened, and what did you expect instead? Steps to repeat it help the most.")
+            : L.T("What should Compress do, and what would you use it for?");
     }
 
     void Input_TextChanged(object sender, TextChangedEventArgs e)
@@ -77,7 +77,7 @@ public partial class FeedbackPanel : UserControl
         bool ready = TitleBox.Text.Trim().Length >= 3 && DescriptionBox.Text.Trim().Length >= 5;
         SendButton.IsEnabled = ready && !_sending;
         CopyButton.IsEnabled = ready;
-        if (ready && SendText.Text == "Sent") SendText.Text = "Send";
+        if (ready && SendText.Text == L.T("Sent")) SendText.Text = L.T("Send");
     }
 
     bool _sending;
@@ -108,27 +108,27 @@ public partial class FeedbackPanel : UserControl
         if (_sending) return;
         if (Feedback.CooldownLeft > 0)
         {
-            SetStatus($"Thanks! Please wait {Feedback.CooldownLeft} s before sending another report.");
+            SetStatus(L.F("Thanks! Please wait {0} s before sending another report.", Feedback.CooldownLeft));
             return;
         }
 
         _sending = true;
         SendButton.IsEnabled = false;
-        SendText.Text = "Sending…";
-        SetStatus("Sending your report…");
+        SendText.Text = L.T("Sending…");
+        SetStatus(L.T("Sending your report…"));
         try
         {
             await Feedback.SendAsync(Kind, TitleBox.Text, DescriptionBox.Text, ContactBox.Text, SystemInfo);
             TitleBox.Clear();
             DescriptionBox.Clear();
-            SetStatus("Sent, thank you! Every report is read.");
-            SendText.Text = "Sent";
+            SetStatus(L.T("Sent, thank you! Every report is read."));
+            SendText.Text = L.T("Sent");
         }
         catch (Exception ex)
         {
             bool copied = CopyToClipboard();
-            SetStatus($"Could not send ({ex.Message}){(copied ? " The report was copied to your clipboard, so nothing is lost." : "")}", error: true);
-            SendText.Text = "Send";
+            SetStatus(L.F("Could not send ({0})", ex.Message) + (copied ? " " + L.T("The report was copied to your clipboard, so nothing is lost.") : ""), error: true);
+            SendText.Text = L.T("Send");
             Input_TextChanged(this, null!);
         }
         finally
@@ -139,7 +139,7 @@ public partial class FeedbackPanel : UserControl
 
     void Copy_Click(object sender, RoutedEventArgs e)
     {
-        CopyText.Text = CopyToClipboard() ? "Copied" : "Failed";
+        CopyText.Text = CopyToClipboard() ? L.T("Copied") : L.T("Failed");
     }
 
     void Close_Click(object sender, RoutedEventArgs e) => Close();

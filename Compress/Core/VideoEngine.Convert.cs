@@ -66,7 +66,7 @@ public static partial class VideoEngine
     public static EncodePlan CreateConvertPlan(VideoInfo v, ConvertOptions o, EncoderSupport support, string outputPath, string workDir)
     {
         var info = FormatInfo(o.Format);
-        if (info.AudioOnly && !v.HasAudio) throw new InvalidOperationException("This video has no sound to extract.");
+        if (info.AudioOnly && !v.HasAudio) throw new InvalidOperationException(L.T("This video has no sound to extract."));
 
         double duration = Math.Max(0.1, v.Duration.TotalSeconds);
         // MP3 / WAV hold one track, so separate game and mic tracks are always mixed there.
@@ -136,7 +136,7 @@ public static partial class VideoEngine
                     if (o.Format is ConvertFormat.Mp4 or ConvertFormat.Mp4Hevc or ConvertFormat.Mov && v.VideoCodec == "hevc")
                         args.AddRange(["-tag:v", "hvc1"]);
                     videoKbps = v.VideoBitRate / 1000;
-                    label = copyAudio || !keepAudio ? "Remux · lossless" : mixAudio ? "Remux · audio tracks mixed" : "Remux · audio re-encoded";
+                    label = copyAudio || !keepAudio ? L.T("Remux · lossless") : mixAudio ? L.T("Remux · audio tracks mixed") : L.T("Remux · audio re-encoded");
                 }
                 else
                 {

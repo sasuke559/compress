@@ -81,9 +81,16 @@ public partial class ConverterPage : UserControl, IToolPage
         if (files.Length > 0) _ = AddFilesAsync(files);
     }
 
+    /// <summary>An empty queue takes the video picked on another page.</summary>
+    public void OfferVideo(string path)
+    {
+        if (!IsBusy && _items.Count == 0) _ = AddFilesAsync([path]);
+    }
+
     async Task AddFilesAsync(IReadOnlyList<string> paths)
     {
         if (_state.Tools is null) return;
+        if (paths.Count == 1 && Ui.IsVideo(paths[0])) _state.SetCurrentVideo(paths[0]);
         var added = new List<QueueItem>();
         foreach (var path in paths.Where(Ui.IsVideo))
         {
@@ -109,7 +116,7 @@ public partial class ConverterPage : UserControl, IToolPage
             catch (Exception ex)
             {
                 item.Status = QueueStatus.Failed;
-                item.StatusText = "Can't read file";
+                item.StatusText = L.T("Can't read file");
                 item.Message = ex.Message;
             }
         }));
@@ -154,7 +161,7 @@ public partial class ConverterPage : UserControl, IToolPage
         {
             var content = new StackPanel();
             content.Children.Add(new TextBlock { Text = f.Name, Style = (Style)FindResource("TileMain") });
-            content.Children.Add(new TextBlock { Text = f.Description, Style = (Style)FindResource("TileSub"), TextTrimming = TextTrimming.CharacterEllipsis });
+            content.Children.Add(new TextBlock { Text = L.T(f.Description), Style = (Style)FindResource("TileSub"), TextTrimming = TextTrimming.CharacterEllipsis });
             var tile = new RadioButton { Style = (Style)FindResource("OptionTile"), GroupName = "ConvertFormat", Tag = f.Format, Content = content };
             tile.Checked += Options_Changed;
             FormatGrid.Children.Add(tile);
@@ -221,20 +228,20 @@ public partial class ConverterPage : UserControl, IToolPage
             var info = item.Info!;
             if (format.AudioOnly && !info.HasAudio)
             {
-                item.StatusText = "No sound";
+                item.StatusText = L.T("No sound");
                 continue;
             }
             if (AlreadyInFormat(info, options))
             {
-                item.StatusText = $"Already {format.Name}";
+                item.StatusText = L.F("Already {0}", format.Name);
                 continue;
             }
             try
             {
                 var plan = VideoEngine.CreateConvertPlan(info, options, _state.Encoders, "x" + format.Extension, Path.GetTempPath());
                 total += plan.EstimatedBytes;
-                item.StatusText = format.AudioOnly || options.Format == ConvertFormat.Gif ? "Ready"
-                    : VideoEngine.IsLosslessRemux(info, options) ? "Ready · lossless" : "Ready · re-encode";
+                item.StatusText = format.AudioOnly || options.Format == ConvertFormat.Gif ? L.T("Ready")
+                    : VideoEngine.IsLosslessRemux(info, options) ? L.T("Ready · lossless") : L.T("Ready · re-encode");
             }
             catch (InvalidOperationException ex)
             {
@@ -242,23 +249,24 @@ public partial class ConverterPage : UserControl, IToolPage
             }
         }
 
-        int todo = _items.Count(i => i.Status == QueueStatus.Ready && i.StatusText.StartsWith("Ready", StringComparison.Ordinal));
+        int todo = _items.Count(i => i.Status == QueueStatus.Ready && (i.StatusText == L.T("Ready") || i.StatusText == L.T("Ready · lossless") || i.StatusText == L.T("Ready · re-encode")));
         int ready = _items.Count(i => i.Status == QueueStatus.Ready);
-        SummaryCount.Text = todo == _items.Count ? $"{todo}" : $"{todo} of {_items.Count}";
+        SummaryCount.Text = todo == _items.Count ? $"{todo}" : L.F("{0} of {1}", todo, _items.Count);
         SummarySize.Text = todo > 0 ? "≈ " + Format.Size(total) : "—";
-        string verb = format.AudioOnly ? "Extract sound from" : "Convert";
-        ConvertButtonText.Text = todo == 1 ? $"{verb} 1 video" : $"{verb} {todo} videos";
+        ConvertButtonText.Text = format.AudioOnly
+            ? L.Plural(todo, "Extract sound from {0} video", "Extract sound from {0} videos")
+            : L.Plural(todo, "Convert {0} video", "Convert {0} videos");
         ConvertButton.IsEnabled = todo > 0 && !IsBusy;
 
         QualitySection.Visibility = format.HasQuality ? Visibility.Visible : Visibility.Collapsed;
         CopySection.Visibility = format.AudioOnly || options.Format == ConvertFormat.Gif ? Visibility.Collapsed : Visibility.Visible;
         FormatNote.Text = options.Format switch
         {
-            ConvertFormat.Gif => "GIFs get big quickly. Best for short clips up to about 15 seconds.",
-            ConvertFormat.WebM => "VP9 is encoded on the CPU, so this takes longer than MP4.",
-            ConvertFormat.Mp4Hevc => "H.265 is about 40% smaller than H.264 at the same quality, but older devices may not play it.",
-            ConvertFormat.Mkv => "MKV keeps every audio track, e.g. game and mic recorded separately by OBS.",
-            _ when ready > todo && ready > 0 => "Videos marked \"Already\" are in this format and will be skipped.",
+            ConvertFormat.Gif => L.T("GIFs get big quickly. Best for short clips up to about 15 seconds."),
+            ConvertFormat.WebM => L.T("VP9 is encoded on the CPU, so this takes longer than MP4."),
+            ConvertFormat.Mp4Hevc => L.T("H.265 is about 40% smaller than H.264 at the same quality, but older devices may not play it."),
+            ConvertFormat.Mkv => L.T("MKV keeps every audio track, e.g. game and mic recorded separately by OBS."),
+            _ when ready > todo && ready > 0 => L.T("Videos marked \"Already\" are in this format and will be skipped."),
             _ => "",
         };
         FormatNote.Visibility = FormatNote.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -279,7 +287,7 @@ public partial class ConverterPage : UserControl, IToolPage
         if (_state is null || PreviewItem is not { Info: { } info } item) return;
         if (Player.CurrentPath != item.Path) Player.Open(item.Path, TimeSpan.Zero, info.Duration);
         PreviewBadge.Text = $"{Path.GetExtension(item.Path).TrimStart('.').ToUpperInvariant()} · {Format.Codec(info.VideoCodec)}"
-            + (info.HasAudio ? $" · {Format.Codec(info.AudioCodec)}" + (info.AudioTracks > 1 ? $" ×{info.AudioTracks}" : "") : " · no sound");
+            + (info.HasAudio ? $" · {Format.Codec(info.AudioCodec)}" + (info.AudioTracks > 1 ? $" ×{info.AudioTracks}" : "") : L.T(" · no sound"));
         LayoutPreview();
     }
 
@@ -318,18 +326,18 @@ public partial class ConverterPage : UserControl, IToolPage
             var item = todo[i];
             if (!_items.Contains(item)) continue; // removed from the queue while waiting
             var info = item.Info!;
-            ProgressPanel.Title = todo.Count == 1 ? "Converting" : $"Converting {i + 1} of {todo.Count}";
+            ProgressPanel.Title = todo.Count == 1 ? L.T("Converting") : L.F("Converting {0} of {1}", i + 1, todo.Count);
 
             if (format.AudioOnly && !info.HasAudio)
             {
                 item.Status = QueueStatus.Skipped;
-                item.StatusText = "Skipped · no sound";
+                item.StatusText = L.T("Skipped · no sound");
                 continue;
             }
             if (AlreadyInFormat(info, options))
             {
                 item.Status = QueueStatus.Skipped;
-                item.StatusText = $"Skipped · already {format.Name}";
+                item.StatusText = L.F("Skipped · already {0}", format.Name);
                 continue;
             }
 
@@ -367,7 +375,7 @@ public partial class ConverterPage : UserControl, IToolPage
                 item.OutputPath = await FinishOutputAsync(item, plan.OutputPath, replace);
                 item.Status = QueueStatus.Done;
                 Usage.Export("converter");
-                item.StatusText = $"Done · {Format.Size(new FileInfo(item.OutputPath).Length)}";
+                item.StatusText = L.F("Done · {0}", Format.Size(new FileInfo(item.OutputPath).Length));
                 _lastOutput = item.OutputPath;
             }
             catch (OperationCanceledException)
@@ -378,7 +386,7 @@ public partial class ConverterPage : UserControl, IToolPage
             }
             catch (Exception ex)
             {
-                MarkFailed(item, ex.Message + (plan.IsHardware ? "\n\nTip: turn off GPU acceleration on the Compress page and try again." : ""));
+                MarkFailed(item, ex.Message + (plan.IsHardware ? "\n\n" + L.T("Tip: turn off GPU acceleration on the Compress page and try again.") : ""));
             }
         }
 
@@ -415,7 +423,7 @@ public partial class ConverterPage : UserControl, IToolPage
     static void MarkFailed(QueueItem item, string message)
     {
         item.Status = QueueStatus.Failed;
-        item.StatusText = "Failed";
+        item.StatusText = L.T("Failed");
         item.Message = message;
     }
 
@@ -425,10 +433,10 @@ public partial class ConverterPage : UserControl, IToolPage
         int skipped = processed.Count(i => i.Status == QueueStatus.Skipped);
         int failed = processed.Count(i => i.Status == QueueStatus.Failed);
 
-        DoneTitle.Text = failed == 0 ? "All done" : done > 0 ? "Finished with errors" : "Conversion failed";
-        var parts = new List<string> { done == 1 ? $"1 video converted to {format.Name}" : $"{done} videos converted to {format.Name}" };
-        if (skipped > 0) parts.Add($"{skipped} skipped");
-        if (failed > 0) parts.Add($"{failed} failed (hover over it in the queue for details)");
+        DoneTitle.Text = failed == 0 ? L.T("All done") : done > 0 ? L.T("Finished with errors") : L.T("Conversion failed");
+        var parts = new List<string> { done == 1 ? L.F("1 video converted to {0}", format.Name) : L.F("{0} videos converted to {1}", done, format.Name) };
+        if (skipped > 0) parts.Add(L.F("{0} skipped", skipped));
+        if (failed > 0) parts.Add(L.F("{0} failed (hover over it in the queue for details)", failed));
         DoneText.Text = string.Join(" · ", parts) + ".";
         ShowPanel(DonePanel);
     }

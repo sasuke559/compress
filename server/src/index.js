@@ -2,7 +2,7 @@
 // The app never talks to Discord directly, so the webhook URLs stay secret on this server.
 
 const EVENTS = new Set(["install", "active", "export"]);
-const TOOLS = new Set(["compress", "cutter", "resize", "shorts", "converter"]);
+const TOOLS = new Set(["compress", "cutter", "resize", "shorts", "converter", "merge"]);
 const VERSION = /^\d{1,3}\.\d{1,3}\.\d{1,3}$/;
 const MAX_FEEDBACK_BYTES = 1_000_000;
 
@@ -78,7 +78,7 @@ async function postSummary(env) {
   ).bind(day).all()).results;
 
   const exportsDay = tools.reduce((a, r) => a + r.n, 0);
-  const name = { compress: "Compress", cutter: "Cutter", resize: "Resize", shorts: "Shorts", converter: "Converter" };
+  const name = { compress: "Compress", cutter: "Cutter", resize: "Resize", shorts: "Shorts", converter: "Converter", merge: "Merge" };
   const list = (rows, label) => rows.length ? rows.map((r) => `${label(r.detail)}: **${r.n}**`).join("\n") : "–";
 
   const embed = {

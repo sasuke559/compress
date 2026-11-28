@@ -67,6 +67,7 @@ public partial class ShortsPage : UserControl, IToolPage
     public ShortsPage()
     {
         InitializeComponent();
+        WideSizeSlider.MouseDoubleClick += (_, _) => WideSizeSlider.Value = 1;
         _persistTimer.Tick += (_, _) => PersistNow();
         Player.ControlsBelow = true;
         Player.VideoStretch = Stretch.Fill;
@@ -151,6 +152,13 @@ public partial class ShortsPage : UserControl, IToolPage
         if (Ui.PickVideo(this) is { } file) _ = LoadVideoAsync(file);
     }
 
+    /// <summary>Opens the video picked on another page, unless this page is working or already shows it.</summary>
+    public void OfferVideo(string path)
+    {
+        if (IsBusy || _loadingVideo || (_video is not null && string.Equals(_video.Path, path, StringComparison.OrdinalIgnoreCase))) return;
+        _ = LoadVideoAsync(path);
+    }
+
     public async Task LoadVideoAsync(string path)
     {
         if (IsBusy || _loadingVideo || _state.Tools is null) return;
@@ -161,14 +169,15 @@ public partial class ShortsPage : UserControl, IToolPage
         try
         {
             var info = await VideoEngine.ProbeAsync(_state.Tools, path);
-            if (info.DisplayWidth <= 0 || info.DisplayHeight <= 0) throw new InvalidDataException("The size of this video could not be read.");
+            if (info.DisplayWidth <= 0 || info.DisplayHeight <= 0) throw new InvalidDataException(L.T("The size of this video could not be read."));
             _video = info;
+            _state.SetCurrentVideo(path);
             _resultPath = null;
             _start = TimeSpan.Zero;
             _end = info.Duration;
 
             FileTitle.Text = $"{Path.GetFileName(path)}  ·  {Format.Size(info.SizeBytes)}";
-            FileMeta.Text = $"{info.DisplayWidth} × {info.DisplayHeight}  ·  {Format.Fps(info.Fps)} fps  ·  {Format.Codec(info.VideoCodec)}  ·  {Format.Clock(info.Duration)}";
+            FileMeta.Text = L.F("{0} × {1}  ·  {2} fps  ·  {3}  ·  {4}", info.DisplayWidth, info.DisplayHeight, Format.Fps(info.Fps), Format.Codec(info.VideoCodec), Format.Clock(info.Duration));
             RemoveAudioSwitch.IsEnabled = info.HasAudio;
             ResetSubtitles(info);
 
@@ -195,7 +204,7 @@ public partial class ShortsPage : UserControl, IToolPage
         }
         catch (Exception ex)
         {
-            if (EditorView.Visibility == Visibility.Visible) ShowError("Could not open video", ex.Message);
+            if (EditorView.Visibility == Visibility.Visible) ShowError(L.T("Could not open video"), ex.Message);
             else
             {
                 EmptyError.Text = ex.Message;
@@ -349,14 +358,14 @@ public partial class ShortsPage : UserControl, IToolPage
         }
 
         // Dragging the gameplay on the preview pans the crop (and moves the frame when it does not fill the screen).
-        _frameBox = new RegionBox(null, AccentColor, "Gameplay", edgeHandles: false, cornerHandles: false, subtle: true);
+        _frameBox = new RegionBox(null, AccentColor, L.T("Gameplay"), edgeHandles: false, cornerHandles: false, subtle: true);
         _frameBox.DragStarted += (_, _) => BeginEdit(null);
         _frameBox.Dragging += (_, _, d) => DragFrameOnPhone(d);
         _frameBox.DragCompleted += _ => EndEdit();
         _frameBox.MouseWheel += (_, e) => ZoomCrop(e);
         PhoneCanvas.Children.Add(_frameBox);
 
-        _cropBox = new RegionBox(null, AccentColor, "Gameplay", edgeHandles: false, pinnedHandles: true);
+        _cropBox = new RegionBox(null, AccentColor, L.T("Gameplay"), edgeHandles: false, pinnedHandles: true);
         _cropBox.DragStarted += (_, _) => BeginEdit(null);
         _cropBox.Dragging += (_, h, d) => DragCrop(h, d);
         _cropBox.DragCompleted += _ => EndEdit();
@@ -421,6 +430,7 @@ public partial class ShortsPage : UserControl, IToolPage
             box.Place(Scale(ShortsLayout.SourceRect(e, SW, SH), sx, sy), SourceCanvas.ActualWidth);
             box.Label = e.Name;
             box.IsShown = e.Visible;
+            box.Visibility = _layout.HudEnabled ? Visibility.Visible : Visibility.Collapsed;
             box.IsSelected = e == _selected;
         }
     }
@@ -451,7 +461,8 @@ public partial class ShortsPage : UserControl, IToolPage
             var r = Scale(ShortsLayout.OutputRect(e, SW, SH), k, k);
             Place(_phoneLayers[i], r);
             ((VisualBrush)_phoneLayers[i].Fill).Viewbox = new Rect(e.SrcX, e.SrcY, e.SrcW, e.SrcH);
-            _phoneLayers[i].Visibility = e.Visible ? Visibility.Visible : Visibility.Collapsed;
+            _phoneLayers[i].Visibility = _layout.ShowsElement(e) ? Visibility.Visible : Visibility.Collapsed;
+            _phoneBoxes[i].Visibility = _layout.HudEnabled ? Visibility.Visible : Visibility.Collapsed;
             _phoneBoxes[i].Place(r, pw);
             _phoneBoxes[i].Label = e.Name;
             _phoneBoxes[i].IsShown = e.Visible;
@@ -482,20 +493,20 @@ public partial class ShortsPage : UserControl, IToolPage
         for (int i = 0; i < _layout.Elements.Count; i++)
         {
             var e = _layout.Elements[i];
-            var zone = e.Visible ? ui.Covering(ShortsLayout.OutputRect(e, SW, SH)) : null;
+            var zone = _layout.ShowsElement(e) ? ui.Covering(ShortsLayout.OutputRect(e, SW, SH)) : null;
             if (i < _phoneBoxes.Count) _phoneBoxes[i].IsWarning = zone is not null;
             if (_rowWarnings.TryGetValue(e, out var icon))
             {
                 icon.Visibility = zone is null ? Visibility.Collapsed : Visibility.Visible;
-                icon.ToolTip = zone is null ? null : $"Covered by {zone.Name}";
+                icon.ToolTip = zone is null ? null : L.F("Covered by {0}", L.T(zone.Name));
             }
             if (zone is null) continue;
             covered.Add(zone);
-            lines.Add($"{e.Name} is covered by {zone.Name}.");
+            lines.Add(L.F("{0} is covered by {1}.", e.Name, L.T(zone.Name)));
         }
         _covered = covered.Distinct().ToList();
         CoverageWarning.Visibility = lines.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (lines.Count > 0) lines.Add("Drag it somewhere else or use Auto arrange.");
+        if (lines.Count > 0) lines.Add(L.T("Drag it somewhere else or use Auto arrange."));
         CoverageText.Text = string.Join(Environment.NewLine, lines);
         DrawAppOverlay();
     }
@@ -810,7 +821,7 @@ public partial class ShortsPage : UserControl, IToolPage
         if (_selected is null || _video is null) return;
         var r = ShortsLayout.OutputRect(_selected, SW, SH);
         SelectedTitle.Text = _selected.Name.ToUpperInvariant();
-        SelectedSizeText.Text = $"{(int)Math.Round(r.Width)} × {(int)Math.Round(r.Height)} px";
+        SelectedSizeText.Text = L.F("{0} × {1} px", (int)Math.Round(r.Width), (int)Math.Round(r.Height));
         _syncingUi = true;
         SizeSlider.Value = _selected.OutW;
         _syncingUi = false;
@@ -853,7 +864,7 @@ public partial class ShortsPage : UserControl, IToolPage
         };
         name.LostKeyboardFocus += (_, _) =>
         {
-            if (string.IsNullOrWhiteSpace(name.Text)) name.Text = _renameSnapshotName ?? "Element";
+            if (string.IsNullOrWhiteSpace(name.Text)) name.Text = _renameSnapshotName ?? L.T("Element");
             int index = _layout.Elements.IndexOf(e);
             if (_renameSnapshotName is { } before && before != e.Name && index >= 0)
             {
@@ -879,7 +890,7 @@ public partial class ShortsPage : UserControl, IToolPage
         {
             Style = (Style)FindResource("RowIconButton"),
             Content = e.Visible ? "\uE7B3" : "\uED1A",
-            ToolTip = e.Visible ? "Hide" : "Show",
+            ToolTip = e.Visible ? L.T("Hide") : L.T("Show"),
         };
         Grid.SetColumn(eye, 3);
         eye.Click += (_, _) =>
@@ -887,14 +898,14 @@ public partial class ShortsPage : UserControl, IToolPage
             Checkpoint();
             e.Visible = !e.Visible;
             eye.Content = e.Visible ? "\uE7B3" : "\uED1A";
-            eye.ToolTip = e.Visible ? "Hide" : "Show";
+            eye.ToolTip = e.Visible ? L.T("Hide") : L.T("Show");
             dot.Opacity = name.Opacity = e.Visible ? 1 : 0.4;
             UpdateAllVisuals();
             Persist();
         };
         grid.Children.Add(eye);
 
-        var delete = new Button { Style = (Style)FindResource("RowIconButton"), Content = "\uE74D", ToolTip = "Delete" };
+        var delete = new Button { Style = (Style)FindResource("RowIconButton"), Content = "\uE74D", ToolTip = L.T("Delete") };
         Grid.SetColumn(delete, 4);
         delete.Click += (_, _) => DeleteElement(e);
         grid.Children.Add(delete);
@@ -934,7 +945,7 @@ public partial class ShortsPage : UserControl, IToolPage
         if (_video is null) return;
         Checkpoint();
         var used = _layout.Elements.Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var name = DefaultNames.FirstOrDefault(n => !used.Contains(n)) ?? $"Element {_layout.Elements.Count + 1}";
+        var name = DefaultNames.Select(L.T).FirstOrDefault(n => !used.Contains(n)) ?? L.F("Element {0}", _layout.Elements.Count + 1);
         // Starts in the lower left, where most games draw health; drag it onto the real HUD.
         var element = new HudElement { Name = name, SrcX = 0.03, SrcY = 0.8, SrcW = 0.2, SrcH = 0.12 };
         _layout.PlaceNew(element, SW, SH, Platform);
@@ -1019,6 +1030,12 @@ public partial class ShortsPage : UserControl, IToolPage
         }).IsChecked = true;
         (_layout.Background == ShortsBackground.Black ? BgBlack : BgBlur).IsChecked = true;
         BackgroundSection.Visibility = _layout.FillsFrame ? Visibility.Collapsed : Visibility.Visible;
+        bool wide = _layout.Framing == ShortsFraming.Wide;
+        WidePanel.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
+        WideSizeSlider.Value = Math.Clamp(_layout.WideSize, 1, ShortsLayout.MaxWideSize);
+        WideSizeText.Text = $"{WideSizeSlider.Value * 100:0}%";
+        HudSwitch.IsChecked = _layout.HudEnabled;
+        HudSection.Visibility = _layout.HudEnabled ? Visibility.Visible : Visibility.Collapsed;
         _syncingUi = false;
     }
 
@@ -1034,9 +1051,41 @@ public partial class ShortsPage : UserControl, IToolPage
         Checkpoint();
         _layout.Framing = framing;
         _layout.FrameY = 0.5;
+        // 16:9 = plain widescreen short: the HUD is already in the picture, so no copies unless asked for.
+        _layout.HudEnabled = framing != ShortsFraming.Wide;
+        _layout.WideSize = 1;
+        if (!_layout.HudEnabled) Select(null);
         // Show as much of the picture as the new frame allows, then make room for the HUD around it.
         _layout.CropZoom = 1;
         _layout.NormalizeCrop(SW, SH);
+        _layout.AutoArrange(SW, SH, Platform);
+        SyncOptionUi();
+        UpdateAllVisuals();
+        UpdateSelectionUi();
+        Persist();
+    }
+
+    void WideSizeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_syncingUi || _video is null || _layout.Framing != ShortsFraming.Wide) return;
+        GroupedCheckpoint(WideSizeSlider);
+        // Snap to 100 % (whole picture) near the left end.
+        _layout.WideSize = e.NewValue < 1.03 ? 1 : Math.Round(e.NewValue, 3);
+        WideSizeText.Text = $"{_layout.WideSize * 100:0}%";
+        _layout.CropZoom = 1;
+        _layout.NormalizeCrop(SW, SH);
+        if (_layout.HudEnabled) _layout.AutoArrange(SW, SH, Platform);
+        else _layout.FrameY = Math.Clamp(_layout.FrameY, 0, 1);
+        UpdateAllVisuals();
+        Persist();
+    }
+
+    void HudSwitch_Click(object sender, RoutedEventArgs e)
+    {
+        if (_video is null) return;
+        Checkpoint();
+        _layout.HudEnabled = HudSwitch.IsChecked == true;
+        if (!_layout.HudEnabled) Select(null);
         _layout.AutoArrange(SW, SH, Platform);
         SyncOptionUi();
         UpdateAllVisuals();
@@ -1112,14 +1161,14 @@ public partial class ShortsPage : UserControl, IToolPage
             var content = new StackPanel { Orientation = Orientation.Horizontal };
             if (custom)
                 content.Children.Add(new TextBlock { Text = "\uE734", Style = (Style)FindResource("Icon"), FontSize = 10, Foreground = (Brush)FindResource("Accent"), Margin = new Thickness(0, 1, 6, 0) });
-            content.Children.Add(new TextBlock { Text = name, Style = (Style)FindResource("TileMain"), FontSize = 12.5 });
+            content.Children.Add(new TextBlock { Text = name == BlankGame ? L.T(name) : name, Style = (Style)FindResource("TileMain"), FontSize = 12.5 });
             var tile = new RadioButton
             {
                 Style = (Style)FindResource("OptionTile"),
                 GroupName = "ShortsGame",
                 Content = content,
                 IsChecked = _state.Settings.ShortsGame == name,
-                ToolTip = custom ? "Your saved layout" : preset is null ? "Start without HUD elements" : $"HUD layout for {name}",
+                ToolTip = custom ? L.T("Your saved layout") : preset is null ? L.T("Start without HUD elements") : L.F("HUD layout for {0}", name),
             };
             tile.Click += (_, _) => ApplyPreset(name, preset);
             GamePanel.Children.Add(tile);
@@ -1144,7 +1193,7 @@ public partial class ShortsPage : UserControl, IToolPage
 
         Checkpoint();
         _layout = preset is null
-            ? new ShortsLayout { Framing = _layout.Framing, Background = _layout.Background, CropX = _layout.CropX, CropY = _layout.CropY, CropZoom = _layout.CropZoom, FrameY = _layout.FrameY }
+            ? new ShortsLayout { Framing = _layout.Framing, Background = _layout.Background, CropX = _layout.CropX, CropY = _layout.CropY, CropZoom = _layout.CropZoom, FrameY = _layout.FrameY, HudEnabled = _layout.HudEnabled, WideSize = _layout.WideSize }
             : GamePresets.Instantiate(preset, SW, SH, Platform);
         _selected = null;
         RebuildAll();
@@ -1156,7 +1205,7 @@ public partial class ShortsPage : UserControl, IToolPage
         var name = _state.Settings.ShortsGame;
         bool custom = IsCustomPreset(name);
         DeletePresetButton.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
-        if (custom) DeletePresetButton.Content = $"Delete preset “{name}”";
+        if (custom) DeletePresetButton.Content = L.F("Delete preset “{0}”", name);
     }
 
     void DeletePreset_Click(object sender, RoutedEventArgs e)
@@ -1173,7 +1222,7 @@ public partial class ShortsPage : UserControl, IToolPage
         SavePresetPanel.Visibility = Visibility.Visible;
         SavePresetLink.Visibility = Visibility.Collapsed;
         var current = _state.Settings.ShortsGame;
-        PresetNameBox.Text = IsCustomPreset(current) ? current : current is null or BlankGame ? "My layout" : $"My {current}";
+        PresetNameBox.Text = IsCustomPreset(current) ? current : current is null or BlankGame ? L.T("My layout") : L.F("My {0}", current);
         PresetNameBox.Focus();
         PresetNameBox.SelectAll();
     }
@@ -1244,12 +1293,12 @@ public partial class ShortsPage : UserControl, IToolPage
         LengthNote.Visibility = Visibility.Visible;
         if (length > ShortsMaxLength)
         {
-            LengthNote.Text = $"Length {Format.Clock(length)}. YouTube Shorts allows up to 3:00; TikTok and Reels take longer clips.";
+            LengthNote.Text = L.F("Length {0}. YouTube Shorts allows up to 3:00; TikTok and Reels take longer clips.", Format.Clock(length));
             LengthNote.Foreground = (Brush)FindResource("Warning");
         }
         else
         {
-            LengthNote.Text = $"Length {Format.Clock(length)}";
+            LengthNote.Text = L.F("Length {0}", Format.Clock(length));
             LengthNote.Foreground = (Brush)FindResource("Text2");
         }
         UpdateEstimate();
@@ -1314,7 +1363,7 @@ public partial class ShortsPage : UserControl, IToolPage
         try
         {
             var plan = CreatePlan(_video, Path.GetTempPath());
-            SummaryOutput.Text = $"1080 × 1920 · {Format.Fps(plan.Fps)} fps";
+            SummaryOutput.Text = L.F("1080 × 1920 · {0} fps", Format.Fps(plan.Fps));
             SummarySize.Text = "≈ " + Format.Size(plan.EstimatedBytes);
             ExportButton.IsEnabled = !GeneratingSubtitles;
         }
@@ -1337,7 +1386,7 @@ public partial class ShortsPage : UserControl, IToolPage
         }
         catch (InvalidOperationException ex)
         {
-            ShowError("Can't export with these settings", ex.Message);
+            ShowError(L.T("Can't export with these settings"), ex.Message);
             return;
         }
 
@@ -1367,8 +1416,8 @@ public partial class ShortsPage : UserControl, IToolPage
         catch (Exception ex)
         {
             string message = ex.Message;
-            if (plan.IsHardware) message += "\n\nTip: turn off GPU acceleration on the Compress page and try again.";
-            ShowError("Export failed", message);
+            if (plan.IsHardware) message += "\n\n" + L.T("Tip: turn off GPU acceleration on the Compress page and try again.");
+            ShowError(L.T("Export failed"), message);
         }
         finally
         {
@@ -1391,12 +1440,12 @@ public partial class ShortsPage : UserControl, IToolPage
         }
         catch { /* fall back to the planned length */ }
 
-        DoneFileText.Text = $"Saved as {Path.GetFileName(plan.OutputPath)}";
+        DoneFileText.Text = L.F("Saved as {0}", Path.GetFileName(plan.OutputPath));
         DoneLength.Text = Format.Clock(length);
         DoneSize.Text = Format.Size(size);
-        DoneDetails.Text = $"{plan.EncoderLabel} · 1080×1920 · {Format.Fps(plan.Fps)} fps · took {Format.Time(elapsed)}";
+        DoneDetails.Text = L.F("{0} · 1080×1920 · {1} fps · took {2}", plan.EncoderLabel, Format.Fps(plan.Fps), Format.Time(elapsed));
         CopyFileIcon.Text = "\uE8C8";
-        CopyFileText.Text = "Copy file";
+        CopyFileText.Text = L.T("Copy file");
         ShowPanel(DonePanel);
         Ui.NotifyFinished(this);
     }
@@ -1407,7 +1456,7 @@ public partial class ShortsPage : UserControl, IToolPage
     {
         bool ok = Ui.CopyFileToClipboard(_resultPath);
         CopyFileIcon.Text = ok ? "\uE73E" : "\uE783";
-        CopyFileText.Text = ok ? "Copied. Paste it with Ctrl+V" : "Could not copy the file";
+        CopyFileText.Text = ok ? L.T("Copied. Paste it with Ctrl+V") : L.T("Could not copy the file");
     }
 
     void SendToCompress_Click(object sender, RoutedEventArgs e)
